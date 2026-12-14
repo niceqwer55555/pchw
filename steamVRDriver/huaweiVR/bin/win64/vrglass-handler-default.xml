@@ -1,0 +1,311 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<models>
+    <Common>
+        <logLevelSwitch>[ 0; 0; 0; 0; 0; 0]</logLevelSwitch>
+        <logModuleSwitch>[ 1; 1; 1; 1; 1]</logModuleSwitch>
+        <featureType>2</featureType>
+        <version>3</version>
+        <algorithmVersion>null</algorithmVersion>
+        <hardwareVersion>3.3</hardwareVersion>
+        <blueToothVersion>0.0</blueToothVersion>
+        <cameraHash>013468e2daba0638be6f33966efcdf4709f4f0f30fea8101e5b3b45d7576fc6254</cameraHash>
+        <leftHandleHash>0111c4b31f90f771ad675e85be731a41ff29f04584f9752f8f554b23f7039de846</leftHandleHash>
+        <rightHandleHash>01cddeaf2ebee3eacef23dc57312dd40f953b7a6a0404e63996142705c3079ee43</rightHandleHash>
+        <len>0</len>
+        <IMUNum>0</IMUNum>
+        <imupartLen>0</imupartLen>
+        <checksum>0</checksum>
+    </Common>
+    <FOXCONN-ST CameraNum="2">
+        <Camera0_model name="imx600" version="">
+            <width>640</width>
+            <height>480</height>
+            <fps>15</fps>
+            <cameraid>0</cameraid>
+            <rollingMode>1</rollingMode>
+            <rsReadoutTime>0</rsReadoutTime>
+            <calibTShiftAETimeSec>0.01</calibTShiftAETimeSec>
+            <delayCam2IMU>-0.02967049663</delayCam2IMU>
+            <intrinsic>[ 234.9138857; 235.04935; 320.6430234; 251.9529514]</intrinsic>
+            <needUndist>2</needUndist>
+            <distorbMode>2</distorbMode>
+            <distorbParms>[ 0.2385158171; -0.1737407937; 0; 0.05223734022; -0.005747923712; 0.000305925209; 7.273674294e-05; 0]</distorbParms>
+            <calibrationAFCode>0</calibrationAFCode>
+            <afCompencateParms>[ 0; 0; 0; 0]</afCompencateParms>
+            <extrinsicTbc>[ 0.6256337521; 0.7558221674; -0.1159103575; 0.1545317074; 0.003673037978; -0.0797694589; 0.001312067272]</extrinsicTbc>
+            <extrinsicTcm>[ 0; 0; 0; 1; 0; 0; 0]</extrinsicTcm>
+            <pixelsSigma>0.0001927970006</pixelsSigma>
+        </Camera0_model>
+        <Camera1_model name="imx600" version="">
+            <width>640</width>
+            <height>480</height>
+            <fps>15</fps>
+            <cameraid>1</cameraid>
+            <rollingMode>1</rollingMode>
+            <rsReadoutTime>0</rsReadoutTime>
+            <calibTShiftAETimeSec>0.01</calibTShiftAETimeSec>
+            <delayCam2IMU>-0.02967049663</delayCam2IMU>
+            <intrinsic>[ 234.6383359; 234.8895666; 321.3703783; 239.5604187]</intrinsic>
+            <needUndist>2</needUndist>
+            <distorbMode>2</distorbMode>
+            <distorbParms>[ 0.2403778074; -0.1831001371; 0; 0.06209754029; -0.008672541854; -4.607287523e-06; 6.146460458e-05; 0]</distorbParms>
+            <calibrationAFCode>1</calibrationAFCode>
+            <afCompencateParms>[ 0; 0; 0; 0]</afCompencateParms>
+            <extrinsicTbc>[ 0.7481784014; 0.6320225096; 0.1544860148; -0.1300411405; 0.001965668728; 0.04021426996; 0.003326790045]</extrinsicTbc>
+            <extrinsicTcm>[ -0.006953502932; -0.3793287853; -0.1788750794; 0.9077802749; -0.1091865824; 0.0217520461; -0.04481303524]</extrinsicTcm>
+            <pixelsSigma>0.0001927970006</pixelsSigma>
+        </Camera1_model>
+        <imu_model name="st" version="">
+            <imuid>0</imuid>
+            <gFPS>1000</gFPS>
+            <aFPS>1000</aFPS>
+            <gravityConstant>9.8</gravityConstant>
+            <needCompensate>1</needCompensate>
+            <gyroBias>[ -0.00454289715; -0.002932256913; 0.007708720982]</gyroBias>
+            <gyroScale>[ 1.009749386; 0.9929422205; 0.9985718737]</gyroScale>
+            <gyroMisalign>[ -0.0009546855003; -0.002448630185; -0.009393414296]</gyroMisalign>
+            <accelBias>[ -0.1671117231; -0.04946070918; -0.009975634923]</accelBias>
+            <accelScale>[ 0.9956937369; 0.9978208146; 1.000846902]</accelScale>
+            <accelMisalign>[ -0.0006444427179; -0.001541940784; 0.006245855641]</accelMisalign>
+            <gyro2accel>[ -0.005073241123; -4.338748783e-05; -0.0002409523843; 0.9999871011]</gyro2accel>
+            <gyroNoiseSigma>0.000255</gyroNoiseSigma>
+            <accelNoiseSigma>0.003</accelNoiseSigma>
+            <gyroBiasSigma>3e-05</gyroBiasSigma>
+            <accelBiasSigma>0.00075</accelBiasSigma>
+        </imu_model>
+    </FOXCONN-ST>
+    <Handler-Default>
+        <Handler1 name="default" version="1.0">
+            <handleId>0</handleId>
+            <handlerLedParam>
+                <data>
+                    <index>0</index>
+                    <position>[ -0.03461199999; -0.01824500039; -0.0004009999975]</position>
+                    <normals>[ -0.8688790202; -0.4809910059; -0.1170329973]</normals>
+                </data>
+                <data>
+                    <index>1</index>
+                    <position>[ -0.02458499931; -0.02863300033; 0.01512499992]</position>
+                    <normals>[ -0.5897489786; -0.7680559754; 0.2495699972]</normals>
+                </data>
+                <data>
+                    <index>2</index>
+                    <position>[ -0.02280299924; -0.03153999895; -0.0006489999942]</position>
+                    <normals>[ -0.6228399873; -0.7737179995; -0.1158929989]</normals>
+                </data>
+                <data>
+                    <index>3</index>
+                    <position>[ -0.01320699975; -0.03861699998; 0.007300000172]</position>
+                    <normals>[ -0.5482569933; -0.8268730044; 0.1252830029]</normals>
+                </data>
+                <data>
+                    <index>4</index>
+                    <position>[ 0.02163100056; -0.04873700067; -0.0004689999914]</position>
+                    <normals>[ 0.07783900201; -0.9612460136; -0.2644760013]</normals>
+                </data>
+                <data>
+                    <index>5</index>
+                    <position>[ 0.02324599959; -0.04717199877; 0.0147040002]</position>
+                    <normals>[ 0.03195299953; -0.8890039921; 0.4567399919]</normals>
+                </data>
+                <data>
+                    <index>6</index>
+                    <position>[ 0.04557599872; -0.03809799999; -0.0001979999943]</position>
+                    <normals>[ 0.6457059979; -0.629562974; -0.4321050048]</normals>
+                </data>
+                <data>
+                    <index>7</index>
+                    <position>[ 0.05782699957; -0.01700400002; 0.01553000044]</position>
+                    <normals>[ 0.7804070115; -0.4987129867; 0.3771620095]</normals>
+                </data>
+                <data>
+                    <index>8</index>
+                    <position>[ 0.05781399831; 0.017368; 0.002092000097]</position>
+                    <normals>[ 0.8919190168; 0.211048007; -0.3999249935]</normals>
+                </data>
+                <data>
+                    <index>9</index>
+                    <position>[ 0.05349399894; 0.02955600061; 0.01378799975]</position>
+                    <normals>[ 0.8236920238; 0.4871709943; 0.2901639938]</normals>
+                </data>
+                <data>
+                    <index>10</index>
+                    <position>[ 0.04351000115; 0.03948900104; -0.0009319999954]</position>
+                    <normals>[ 0.5988839865; 0.6599860191; -0.4536029994]</normals>
+                </data>
+                <data>
+                    <index>11</index>
+                    <position>[ 0.02411299944; 0.0469009988; 0.01507699955]</position>
+                    <normals>[ 0.0424680002; 0.9136919975; 0.4041830003]</normals>
+                </data>
+                <data>
+                    <index>12</index>
+                    <position>[ 0.01345700026; 0.04914300144; 0.004269999918]</position>
+                    <normals>[ -0.1088100001; 0.9940479994; -0.005336000118]</normals>
+                </data>
+                <data>
+                    <index>13</index>
+                    <position>[ -0.01466600038; 0.0375970006; -5.600000077e-05]</position>
+                    <normals>[ -0.5571150184; 0.8191779852; -0.1360819936]</normals>
+                </data>
+                <data>
+                    <index>14</index>
+                    <position>[ -0.02023000084; 0.03164200112; 0.01525500044]</position>
+                    <normals>[ -0.5296429992; 0.787225008; 0.3158389926]</normals>
+                </data>
+                <data>
+                    <index>15</index>
+                    <position>[ -0.03329300135; 0.02099700086; 0.002231999999]</position>
+                    <normals>[ -0.8292019963; 0.5555250049; -0.06177899987]</normals>
+                </data>
+            </handlerLedParam>
+            <ledBBoxPosition>
+                <data>[ -0.0352627486; 0.05222899839; -0.003704000032]</data>
+                <data>[ 0.06193425134; 0.05222899839; -0.003704000032]</data>
+                <data>[ -0.0352627486; 0.05222899839; 0.01688900031]</data>
+                <data>[ 0.06193425134; 0.05222899839; 0.01688900031]</data>
+                <data>[ -0.0352627486; -0.05154399946; -0.003704000032]</data>
+                <data>[ 0.06193425134; -0.05154399946; -0.003704000032]</data>
+                <data>[ -0.0352627486; -0.05154399946; 0.01688900031]</data>
+                <data>[ 0.06193425134; -0.05154399946; 0.01688900031]</data>
+            </ledBBoxPosition>
+            <reserved>[ 0; 0; 0]</reserved>
+            <imu1 name="st" version="">
+                <imuid>0</imuid>
+                <gFPS>250</gFPS>
+                <aFPS>250</aFPS>
+                <handlerDelayCam2IMU>-0.032</handlerDelayCam2IMU>
+                <gravityConstant>9.8</gravityConstant>
+                <needCompensate>1</needCompensate>
+                <gyroBias>[ 0.007812924654; 0.0003743302609; -0.004067181702]</gyroBias>
+                <gyroScale>[ 1.00005167; 1.001241369; 1.001162289]</gyroScale>
+                <gyroMisalign>[ 0.002942513432; -0.01169864285; 0.003521607075]</gyroMisalign>
+                <accelBias>[ -0.002828234288; -0.01276086323; -0.01967703831]</accelBias>
+                <accelScale>[ 0.996156182; 0.9927915389; 0.9938626199]</accelScale>
+                <accelMisalign>[ -0.001344042074; 0.002990715351; 0.006223852832]</accelMisalign>
+                <gyro2accel>[ 0.002103510417; 0.005288729498; 0.001591354828; 0.9999825359]</gyro2accel>
+                <gyroNoiseSigma>0.000255</gyroNoiseSigma>
+                <accelNoiseSigma>0.003</accelNoiseSigma>
+                <gyroBiasSigma>3e-05</gyroBiasSigma>
+                <accelBiasSigma>0.00075</accelBiasSigma>
+                <extrinsicThi>[ 0.001290412318; -0.9120455477; -0.002399960269; -0.4100798629; -0.01317864319; -0.00336586252; 0.03287582035]</extrinsicThi>
+            </imu1>
+        </Handler1>
+        <Handler2 name="default" version="1.0">
+            <handleId>1</handleId>
+            <handlerLedParam>
+                <data>
+                    <index>0</index>
+                    <position>[ -0.03461199999; 0.01824500039; -0.0004009999975]</position>
+                    <normals>[ -0.8688790202; 0.4809910059; -0.1170329973]</normals>
+                </data>
+                <data>
+                    <index>1</index>
+                    <position>[ -0.02458499931; 0.02863300033; 0.01512499992]</position>
+                    <normals>[ -0.5897489786; 0.7680559754; 0.2495699972]</normals>
+                </data>
+                <data>
+                    <index>2</index>
+                    <position>[ -0.02280299924; 0.03153999895; -0.0006489999942]</position>
+                    <normals>[ -0.6228399873; 0.7737179995; -0.1158929989]</normals>
+                </data>
+                <data>
+                    <index>3</index>
+                    <position>[ -0.01320699975; 0.03861699998; 0.007300000172]</position>
+                    <normals>[ -0.5482569933; 0.8268730044; 0.1252830029]</normals>
+                </data>
+                <data>
+                    <index>4</index>
+                    <position>[ 0.02163100056; 0.04873700067; -0.0004689999914]</position>
+                    <normals>[ 0.07783900201; 0.9612460136; -0.2644760013]</normals>
+                </data>
+                <data>
+                    <index>5</index>
+                    <position>[ 0.02324599959; 0.04717199877; 0.0147040002]</position>
+                    <normals>[ 0.03195299953; 0.8890039921; 0.4567399919]</normals>
+                </data>
+                <data>
+                    <index>6</index>
+                    <position>[ 0.04557599872; 0.03809799999; -0.0001979999943]</position>
+                    <normals>[ 0.6457059979; 0.629562974; -0.4321050048]</normals>
+                </data>
+                <data>
+                    <index>7</index>
+                    <position>[ 0.05782699957; 0.01700400002; 0.01553000044]</position>
+                    <normals>[ 0.7804070115; 0.4987129867; 0.3771620095]</normals>
+                </data>
+                <data>
+                    <index>8</index>
+                    <position>[ 0.05781399831; -0.017368; 0.002092000097]</position>
+                    <normals>[ 0.8919190168; -0.211048007; -0.3999249935]</normals>
+                </data>
+                <data>
+                    <index>9</index>
+                    <position>[ 0.05349399894; -0.02955600061; 0.01378799975]</position>
+                    <normals>[ 0.8236920238; -0.4871709943; 0.2901639938]</normals>
+                </data>
+                <data>
+                    <index>10</index>
+                    <position>[ 0.04351000115; -0.03948900104; -0.0009319999954]</position>
+                    <normals>[ 0.5988839865; -0.6599860191; -0.4536029994]</normals>
+                </data>
+                <data>
+                    <index>11</index>
+                    <position>[ 0.02411299944; -0.0469009988; 0.01507699955]</position>
+                    <normals>[ 0.0424680002; -0.9136919975; 0.4041830003]</normals>
+                </data>
+                <data>
+                    <index>12</index>
+                    <position>[ 0.01345700026; -0.04914300144; 0.004269999918]</position>
+                    <normals>[ -0.1088100001; -0.9940479994; -0.005336000118]</normals>
+                </data>
+                <data>
+                    <index>13</index>
+                    <position>[ -0.01466600038; -0.0375970006; -5.600000077e-05]</position>
+                    <normals>[ -0.5571150184; -0.8191779852; -0.1360819936]</normals>
+                </data>
+                <data>
+                    <index>14</index>
+                    <position>[ -0.02023000084; -0.03164200112; 0.01525500044]</position>
+                    <normals>[ -0.5296429992; -0.787225008; 0.3158389926]</normals>
+                </data>
+                <data>
+                    <index>15</index>
+                    <position>[ -0.03329300135; -0.02099700086; 0.002231999999]</position>
+                    <normals>[ -0.8292019963; -0.5555250049; -0.06177899987]</normals>
+                </data>
+            </handlerLedParam>
+            <ledBBoxPosition>
+                <data>[ -0.0352627486; 0.05222899839; -0.003704000032]</data>
+                <data>[ 0.06193425134; 0.05222899839; -0.003704000032]</data>
+                <data>[ -0.0352627486; 0.05222899839; 0.01688900031]</data>
+                <data>[ 0.06193425134; 0.05222899839; 0.01688900031]</data>
+                <data>[ -0.0352627486; -0.05154399946; -0.003704000032]</data>
+                <data>[ 0.06193425134; -0.05154399946; -0.003704000032]</data>
+                <data>[ -0.0352627486; -0.05154399946; 0.01688900031]</data>
+                <data>[ 0.06193425134; -0.05154399946; 0.01688900031]</data>
+            </ledBBoxPosition>
+            <reserved>[ 0; 0; 0]</reserved>
+            <imu1 name="st" version="">
+                <imuid>0</imuid>
+                <gFPS>250</gFPS>
+                <aFPS>250</aFPS>
+                <handlerDelayCam2IMU>-0.032</handlerDelayCam2IMU>
+                <gravityConstant>9.8</gravityConstant>
+                <needCompensate>1</needCompensate>
+                <gyroBias>[ -2.455854616e-06; 0.006118078476; -0.003651161674]</gyroBias>
+                <gyroScale>[ 0.9964535359; 0.999938032; 0.99775205]</gyroScale>
+                <gyroMisalign>[ 0.003606316396; -0.00290400008; -0.002650112732]</gyroMisalign>
+                <accelBias>[ 0.01409540816; 0.006520190801; -0.07063595167]</accelBias>
+                <accelScale>[ 0.9977131055; 0.9973989268; 0.9962116543]</accelScale>
+                <accelMisalign>[ -0.002000040611; -0.0009810706299; 0.002047692807]</accelMisalign>
+                <gyro2accel>[ -0.001937776365; -0.0003093348826; 0.002124747019; 0.9999958174]</gyro2accel>
+                <gyroNoiseSigma>0.000255</gyroNoiseSigma>
+                <accelNoiseSigma>0.003</accelNoiseSigma>
+                <gyroBiasSigma>3e-05</gyroBiasSigma>
+                <accelBiasSigma>0.00075</accelBiasSigma>
+                <extrinsicThi>[ 0.9028768055; -0.007894869846; 0.4297941657; 0.005302854577; -0.02019117565; 0.002004081909; 0.03408152092]</extrinsicThi>
+            </imu1>
+        </Handler2>
+    </Handler-Default>
+</models>

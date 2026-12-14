@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.MemoryMappedFiles;
 using System.Management;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -27,7 +28,41 @@ internal static class Program
     // 运行模块
     const int MODE_3DOF = 0, MODE_6DOF = 1, MODE_CAST = 2;
 
-    static readonly string NoloRoot = @"C:\Program Files (x86)\NOLO HOME";
+    // NOLO HOME 根目录：优先读配置的 Nolo 字段，再探测常见位置。
+    // 绿色版常放在启动器同目录或 F:\PY\1\NOLO HOME，不能写死 Program Files。
+    static string NoloRoot = @"C:\Program Files (x86)\NOLO HOME";
+
+    static string FindNoloRoot()
+    {
+        try
+        {
+            string cfg = Path.Combine(ExeDir, "VrGlassLauncher.config.json");
+            if (File.Exists(cfg))
+            {
+                var ser = new JavaScriptSerializer();
+                var d = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(cfg));
+                object v;
+                if (d != null && d.TryGetValue("Nolo", out v))
+                {
+                    string p = v as string;
+                    if (!string.IsNullOrEmpty(p) && File.Exists(Path.Combine(p.TrimEnd('\\'), "NOLO_HOME.exe")))
+                        return p.TrimEnd('\\');
+                }
+            }
+        }
+        catch { }
+        var cands = new List<string> {
+            Path.Combine(ExeDir, "NOLO HOME"),
+            Path.Combine(ExeDir, "nolo"),
+            @"C:\Program Files (x86)\NOLO HOME",
+            @"C:\Program Files\NOLO HOME",
+            @"D:\Program Files (x86)\NOLO HOME",
+            @"F:\PY\1\NOLO HOME"
+        };
+        foreach (string c in cands)
+            if (File.Exists(Path.Combine(c, "NOLO_HOME.exe"))) return c;
+        return @"C:\Program Files (x86)\NOLO HOME";
+    }
 
     // SteamVR 加载项（各组名与 driver.vrdrivermanifest 的 name 对应）
     static readonly string[] ManagedAddons = { "driver_huaweicv1pro", "driver_cf20vive", "driver_huaweiVR" };
@@ -37,6 +72,11 @@ internal static class Program
     static string _glassDevice;
     // --steamvr-dir 指定的 SteamVR 目录（6DoF 自定义版本用）；为空则自动探测
     static string _steamVrDir = "";
+
+    // huaweicv1pro 驱动 Init 必读的 NOLO/ALVR 命名共享内存：名字必须一致。
+    const string NoloSharedMemoryName = "ALVR_DRIVER_FILEMAPPING_0B124897-7730-4B84-AA32-088E9B92851F";
+    const int NoloMapSize = 4096;
+    static MemoryMappedFile _noloMap;
 
     // 启动器/驱动所在目录（随包分发时 driver\ 在 exe 同目录）
     static string ExeDir
@@ -66,9 +106,99 @@ internal static class Program
     {
         get
         {
-            string local = Path.Combine(ExeDir, @"driver\huaweiVR");
-            return Directory.Exists(local) ? local : null;
+            // 与注册表 Path 拼出的 <Path>\steamVRDriver\huaweiVR\bin\win64\ 一致；
+            // 老版本只有 driver\huaweiVR 时回退到它。
+            string p = Path.Combine(ExeDir, @"steamVRDriver\huaweiVR");
+            if (Directory.Exists(p)) return p;
+            p = Path.Combine(ExeDir, @"driver\huaweiVR");
+            return Directory.Exists(p) ? p : null;
         }
+    }
+
+    // 6DoF 关键：driver_huaweiVR.dll 从注册表读安装根路径，再拼
+    // <Path>\steamVRDriver\huaweiVR\bin\win64\ 找 VR6DOF.dll 和 data\map\Map_*.bin。
+    const string HwPcvrRegKey = @"SOFTWARE\HuaweiPCVRAssistant";
+
+    static string ReadHwInstallPath()
+    {
+        try
+        {
+            using (RegistryKey k = Registry.CurrentUser.OpenSubKey(HwPcvrRegKey))
+                if (k != null) return k.GetValue("Path", "") as string ?? "";
+        }
+        catch { }
+        return "";
+    }
+
+    static void WriteHwInstallPath(string packRoot, string steamVrDir)
+    {
+        try
+        {
+            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(HwPcvrRegKey))
+            {
+                k.SetValue("Path", packRoot, RegistryValueKind.String);
+                if (!string.IsNullOrEmpty(steamVrDir))
+                    k.SetValue("SteamVRInstalledPath", steamVrDir, RegistryValueKind.String);
+            }
+            Console.WriteLine("    [6DoF] 驱动根路径已写入注册表: " + packRoot);
+        }
+        catch (Exception e) { Console.WriteLine("    [6DoF] 写注册表失败: " + e.Message); }
+    }
+
+    static string FindHwAssistant()
+    {
+        try
+        {
+            string cfg = Path.Combine(ExeDir, "VrGlassLauncher.config.json");
+            if (File.Exists(cfg))
+            {
+                var ser = new JavaScriptSerializer();
+                var d = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(cfg));
+                object v;
+                if (d != null && d.TryGetValue("Assistant", out v))
+                {
+                    string p = v as string;
+                    if (!string.IsNullOrEmpty(p) && File.Exists(p)) return p;
+                }
+            }
+        }
+        catch { }
+        string[] cands = {
+            @"D:\Program Files (x86)\HwPCVR Assistant\HwPCVRAssistant.exe",
+            @"C:\Program Files\HwPCVR Assistant\HwPCVRAssistant.exe",
+            @"C:\Program Files (x86)\HwPCVR Assistant\HwPCVRAssistant.exe"
+        };
+        foreach (string c in cands) if (File.Exists(c)) return c;
+        return "";
+    }
+
+    static bool StartHwAssistant(string packRoot, string steamVrDir)
+    {
+        string asst = FindHwAssistant();
+        if (asst.Length == 0)
+        {
+            Console.WriteLine("    未找到 PCVR 助手（6DoF 追踪需要）；驱动仍会启动，但头显可能无法定位");
+            return false;
+        }
+        try
+        {
+            if (Process.GetProcessesByName("HwPCVRAssistant").Length > 0)
+                Console.WriteLine("    PCVR 助手已在运行，复用");
+            else
+            {
+                Process.Start(new ProcessStartInfo(asst)
+                {
+                    WorkingDirectory = Path.GetDirectoryName(asst),
+                    UseShellExecute = true
+                });
+                Console.WriteLine("    已启动 PCVR 助手（6DoF 追踪）: " + asst);
+                System.Threading.Thread.Sleep(2000);
+            }
+            // 助手启动会改写注册表 Path，这里写回驱动包根路径
+            WriteHwInstallPath(packRoot, steamVrDir);
+            return true;
+        }
+        catch (Exception e) { Console.WriteLine("    启动 PCVR 助手失败: " + e.Message); return false; }
     }
 
     static string DriverDirForMode(int mode)
@@ -82,8 +212,15 @@ internal static class Program
     {
         get
         {
-            string local = Path.Combine(ExeDir, "HwVRDesktop.exe");
-            return File.Exists(local) ? local : null;
+            // 打包版与启动器同目录；源码版在 desktop-mode\ 子目录。
+            string[] cands = {
+                Path.Combine(ExeDir, "HwVRDesktop.exe"),
+                Path.Combine(ExeDir, @"desktop-mode\HwVRDesktop.exe"),
+                Path.Combine(Environment.CurrentDirectory, "HwVRDesktop.exe"),
+                Path.Combine(Environment.CurrentDirectory, @"desktop-mode\HwVRDesktop.exe")
+            };
+            foreach (string p in cands) if (File.Exists(p)) return p;
+            return null;
         }
     }
 
@@ -97,11 +234,13 @@ internal static class Program
         Console.OutputEncoding = Encoding.UTF8;
         var opt = new Options(argv);
         if (opt.Help) { PrintUsage(); return 0; }
+        if (opt.HoldNolo) { HoldNoloMapping(); return 0; }
 
         // 6DoF 自定义 SteamVR 目录：仅该选项生效时用于驱动登记 / 加载项 / 启动
         _steamVrDir = string.IsNullOrEmpty(opt.SteamVrDir) ? "" : opt.SteamVrDir.TrimEnd('\\');
         if (_steamVrDir.Length > 0) Console.WriteLine("SteamVR 目录(自定义): " + _steamVrDir);
 
+        NoloRoot = FindNoloRoot();
         _admin = IsAdmin();
         Console.WriteLine("=== HUAWEI VR Glass 一键启动（" + ModeName(opt.Mode) + " 模式）===");
         Console.WriteLine("管理员权限: " + (_admin ? "是" : "否"));
@@ -118,6 +257,15 @@ internal static class Program
             Console.WriteLine("需要管理员权限，正在提升……");
             Elevate(argv);
             return 0;
+        }
+
+        // 与参考版 VrGlassLite 的 [0/6] 对齐：先清残留进程与强制安全模式的崩溃标记。
+        // 不清这一步，SteamVR 会把刚写好的驱动再次标记 blocked_by_safe_mode。
+        if (!opt.DryRun)
+        {
+            Console.WriteLine("[0] 清理 SteamVR 残留进程与崩溃标记");
+            StopSteamVrProcesses();
+            ClearCrashTimestamp();
         }
 
         bool glassOk = CheckHardware(opt.Mode);
@@ -140,8 +288,17 @@ internal static class Program
 
         // ===== 3DoF / 6DoF：登记对应外部驱动并切换加载项 =====
         Console.WriteLine("[4] SteamVR 外部驱动（" + ModeName(opt.Mode) + "）");
+        if (opt.Mode == MODE_6DOF && DriverDir6Dof != null)
+        {
+            // driver_huaweiVR.dll 硬编码按 <Path>\steamVRDriver\huaweiVR\bin\win64\ 找
+            // VR6DOF.dll 和 data\map\Map_*.bin；不写注册表 Path 驱动 Init 会卡死。
+            string packRoot = Path.GetDirectoryName(Path.GetDirectoryName(DriverDir6Dof));
+            Console.WriteLine("    [6DoF] 原注册表 Path: " + (ReadHwInstallPath().Length > 0 ? ReadHwInstallPath() : "(无)"));
+            WriteHwInstallPath(packRoot, DetectSteamVrDir(opt.Mode));
+        }
         CheckDrivers(opt.Mode);
         RegisterDriverForMode(opt.Mode, opt.DryRun, opt.Unregister);
+        if (!opt.Unregister) PruneStaleDrivers(opt.Mode, opt.DryRun);
 
         if (opt.Unregister)
         {
@@ -151,15 +308,28 @@ internal static class Program
 
         Console.WriteLine("[5] SteamVR 加载项随模式同步");
         SetAddonsForMode(opt.Mode, opt.DryRun);
+        ClearSafeModeBlocks();
 
         Console.WriteLine("[6] 外设与追踪服务");
         if (opt.Mode == MODE_6DOF)
-            Console.WriteLine("    6DoF：姿态由 huaweiVR 内置 SLAM（头显双摄 + 原生手柄）提供，跳过 CF20 / NOLO。");
-        else if (!opt.NoNolo)
-            StartNoloHome();
+        {
+            Console.WriteLine("    6DoF：华为官方驱动 + PCVR 助手（提供 6DoF 头部追踪），跳过 CF20 / NOLO。");
+            if (DriverDir6Dof != null)
+            {
+                string packRoot = Path.GetDirectoryName(Path.GetDirectoryName(DriverDir6Dof));
+                StartHwAssistant(packRoot, DetectSteamVrDir(opt.Mode)); // 助手改写 Path 后内部已复位
+            }
+        }
+        else
+        {
+            if (!opt.NoNolo) StartNoloHome();
+            // huaweicv1pro 的 CServerDriver::Init 会读这个命名共享内存；
+            // 没有它驱动会卡在 Init，最后 vrserver 报 HmdNotFound(108)。
+            EnsureNoloSharedMemory();
+        }
 
         if (!opt.NoSteamVr)
-            StartSteamVr();
+            StartSteamVr(opt.Mode);
 
         Console.WriteLine();
         Console.WriteLine(_errors == 0 ? "完成。" : "完成，但有 " + _errors + " 个警告（见上）。");
@@ -195,9 +365,21 @@ internal static class Program
 
         if (mode == MODE_6DOF)
         {
-            bool kit = PnpExists("%VID_12D1&PID_3A09%");
-            Console.WriteLine("    6DoF 套件 (VID_12D1&PID_3A09 Par-CG012): " + (kit ? "OK" : "缺失"));
-            if (!kit) Console.WriteLine("    提示：6DoF 需要双目摄像头追踪套件；缺失时 SLAM 无法定位。");
+            // 摄像头可能是"幽灵设备"（CM_PROB_PHANTOM=CMP：曾插过但现在没连），
+            // Win32_PnPEntity 仍能查到，但驱动拿不到画面 → 秒报 108。
+            int kitState = PnpState("%VID_12D1&PID_3A09%"); // 0=缺失 1=正常 2=幽灵/异常
+            if (kitState == 1)
+                Console.WriteLine("    6DoF 套件 (VID_12D1&PID_3A09 Par-CG012): OK");
+            else if (kitState == 2)
+            {
+                Console.WriteLine("    6DoF 套件 (VID_12D1&PID_3A09 Par-CG012): 幽灵设备（曾连接，当前未就绪）");
+                Console.WriteLine("    处置：重新插紧 6DoF 双目摄像头的 USB；设备管理器里若带灰色箭头需先卸载再重插");
+            }
+            else
+            {
+                Console.WriteLine("    6DoF 套件 (VID_12D1&PID_3A09 Par-CG012): 缺失");
+                Console.WriteLine("    提示：6DoF 需要双目摄像头追踪套件；缺失时 SLAM 无法定位，必报 108。");
+            }
         }
         else if (mode == MODE_3DOF)
         {
@@ -208,17 +390,28 @@ internal static class Program
         return glass;
     }
 
-    static bool PnpExists(string like)
+    static bool PnpExists(string like) { return PnpState(like) == 1; }
+
+    // 返回设备状态：0=不存在 1=正常(OK) 2=存在但异常（幽灵/未连接/驱动异常）
+    static int PnpState(string like)
     {
         try
         {
             using (var s = new ManagementObjectSearcher(
-                "SELECT DeviceID FROM Win32_PnPEntity WHERE DeviceID LIKE '" + like.Replace("'", "''") + "'"))
+                "SELECT DeviceID,Status,ConfigManagerErrorCode FROM Win32_PnPEntity WHERE DeviceID LIKE '" + like.Replace("'", "''") + "'"))
             using (var r = s.Get())
-                foreach (ManagementObject o in r) return true;
+                foreach (ManagementObject o in r)
+                {
+                    // ConfigManagerErrorCode=0 表示设备正常工作；22=CM_PROB_PHANTOM 等异常
+                    uint err = 0;
+                    try { object v = o["ConfigManagerErrorCode"]; if (v != null) err = Convert.ToUInt32(v); } catch { }
+                    string st = o["Status"] as string ?? "";
+                    if (err == 0 && st.Equals("OK", StringComparison.OrdinalIgnoreCase)) return 1;
+                    return 2;
+                }
         }
         catch (Exception e) { Console.WriteLine("    WMI 查询失败: " + e.Message); }
-        return false;
+        return 0;
     }
 
     // ---------------- 步骤 2：NVIDIA 白名单 ----------------
@@ -387,6 +580,131 @@ internal static class Program
         catch (Exception e) { Console.WriteLine("    vrpathreg 调用失败: " + e.Message); _errors++; }
     }
 
+    static string FindCf20DriverDir()
+    {
+        try
+        {
+            string cfg = Path.Combine(ExeDir, "VrGlassLauncher.config.json");
+            if (File.Exists(cfg))
+            {
+                var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(cfg));
+                object v;
+                if (d != null && d.TryGetValue("Cf20", out v))
+                {
+                    string dir = Path.Combine((v as string ?? "").Trim(), @"driver\cf20vive");
+                    if (Directory.Exists(dir)) return dir;
+                }
+            }
+        }
+        catch { }
+        string local = Path.Combine(ExeDir, @"driver\cf20vive");
+        return Directory.Exists(local) ? local : null;
+    }
+
+    // 只保留当前模式需要的外部驱动：ALVR / 6DoF 驱动会抢同一个 HMD 和共享内存，
+    // 残留时 huaweicv1pro 的 Init 会一直等不到设备，最后被 SteamVR 报 108。
+    static void PruneStaleDrivers(int mode, bool dry)
+    {
+        string keep = DriverDirForMode(mode);
+        string keepCf = mode == MODE_3DOF ? FindCf20DriverDir() : null;
+        var drop = new List<string>();
+        foreach (string d in ReadPathArray("external_drivers"))
+        {
+            if (string.IsNullOrEmpty(d)) continue;
+            if (!string.IsNullOrEmpty(keep) && NormalizePath(d) == NormalizePath(keep)) continue;
+            if (!string.IsNullOrEmpty(keepCf) && NormalizePath(d) == NormalizePath(keepCf)) continue;
+            drop.Add(d);
+        }
+        if (drop.Count == 0) { Console.WriteLine("    外部驱动列表干净"); return; }
+        if (dry)
+        {
+            Console.WriteLine("    [演练] 将移除外部驱动: " + string.Join(", ", drop.ToArray()));
+            return;
+        }
+        string reg = FindVrPathReg();
+        foreach (string d in drop)
+        {
+            if (reg == null) continue;
+            try
+            {
+                var psi = new ProcessStartInfo(reg, "removedriver \"" + d.TrimEnd('\\') + "\"")
+                {
+                    UseShellExecute = false, CreateNoWindow = true
+                };
+                Process.Start(psi).WaitForExit(10000);
+            }
+            catch { }
+        }
+        int n = RemoveDriversFromVrPathFile(drop);
+        Console.WriteLine("    已移除 " + drop.Count + " 个无关外部驱动" + (n > 0 ? "（直接改写 vrpath " + n + " 条）" : ""));
+    }
+
+    static int RemoveDriversFromVrPathFile(List<string> drop)
+    {
+        try
+        {
+            string f = FindOpenVrPaths();
+            if (f == null || !File.Exists(f)) return 0;
+            var ser = new JavaScriptSerializer();
+            var root = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(f));
+            object v;
+            if (root == null || !root.TryGetValue("external_drivers", out v) || v == null) return 0;
+            var arr = v as System.Collections.IEnumerable;
+            if (arr == null || v is string) return 0;
+            var bad = new List<string>();
+            foreach (string d in drop) bad.Add(NormalizePath(d));
+            var keep = new List<object>();
+            int removed = 0;
+            foreach (object o in arr)
+            {
+                string s = o as string;
+                if (s != null && bad.Contains(NormalizePath(s))) { removed++; continue; }
+                keep.Add(o);
+            }
+            if (removed == 0) return 0;
+            root["external_drivers"] = keep.ToArray();
+            File.WriteAllText(f, ser.Serialize(root), new UTF8Encoding(false));
+            return removed;
+        }
+        catch { return 0; }
+    }
+
+    // SteamVR 上次异常退出会留下 crash timestamp，存在即强制进安全模式。
+    static void ClearCrashTimestamp()
+    {
+        var cands = new List<string>();
+        foreach (string rt in ReadPathArray("runtime"))
+        {
+            cands.Add(Path.Combine(rt, @"config\vrserver_crash_timestamp.txt"));
+            cands.Add(Path.Combine(rt, @"bin\win64\vrserver_crash_timestamp.txt"));
+        }
+        foreach (string c in ReadPathArray("config"))
+            cands.Add(Path.Combine(c, "vrserver_crash_timestamp.txt"));
+        try
+        {
+            string steam = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string;
+            if (!string.IsNullOrEmpty(steam)) cands.Add(Path.Combine(steam, @"config\vrserver_crash_timestamp.txt"));
+            steam = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath", null) as string;
+            if (!string.IsNullOrEmpty(steam)) cands.Add(Path.Combine(steam, @"config\vrserver_crash_timestamp.txt"));
+        }
+        catch { }
+        int n = 0;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string p in cands)
+        {
+            if (!seen.Add(p)) continue;
+            try
+            {
+                if (!File.Exists(p)) continue;
+                File.Delete(p);
+                n++;
+                Console.WriteLine("    已删除崩溃标记: " + p);
+            }
+            catch { }
+        }
+        if (n == 0) Console.WriteLine("    无崩溃标记");
+    }
+
     // openvrpaths.vrpath 里是否已有该路径（忽略大小写与结尾反斜杠）
     static bool IsDriverListed(string dir)
     {
@@ -486,7 +804,8 @@ internal static class Program
         string settings = FindSteamVrSettings();
         if (settings == null) { Console.WriteLine("    未找到 steamvr.vrsettings，跳过加载项同步。"); return; }
         // SteamVR 运行中写文件会被其退出时的写回覆盖；跳过并提示。
-        if (Process.GetProcessesByName("vrserver").Length > 0)
+        // 崩溃后的 0 线程空壳 vrserver 不算“正在运行”，否则加载项永远写不进去。
+        if (SteamVrActuallyRunning())
         {
             Console.WriteLine("    SteamVR 正在运行，跳过加载项同步（退出 SteamVR 后再生效）。");
             return;
@@ -532,17 +851,20 @@ internal static class Program
 
     static string FindSteamVrSettings()
     {
-        // 自定义目录下自带的 config\steamvr.vrsettings 优先
-        if (!string.IsNullOrEmpty(_steamVrDir))
-        {
-            string p0 = Path.Combine(_steamVrDir, @"config\steamvr.vrsettings");
-            if (File.Exists(p0)) return p0;
-        }
+        // openvrpaths.vrpath 登记的 config 才是 SteamVR 真正读取的配置；
+        // <SteamVR>\config\steamvr.vrsettings 可能只是不生效的残留副本。
         foreach (string dir in ReadPathArray("config"))
         {
             if (string.IsNullOrEmpty(dir)) continue;
             string p = Path.Combine(dir, "steamvr.vrsettings");
             if (File.Exists(p)) return p;
+        }
+        if (!string.IsNullOrEmpty(_steamVrDir))
+        {
+            string p0 = Path.Combine(_steamVrDir, @"config\steamvr.vrsettings");
+            if (File.Exists(p0)) return p0;
+            p0 = Path.Combine(_steamVrDir, @"..\..\config\steamvr.vrsettings");
+            if (File.Exists(p0)) return p0;
         }
         string p2 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"openvr\steamvr.vrsettings");
         return File.Exists(p2) ? p2 : null;
@@ -557,9 +879,13 @@ internal static class Program
         {
             var ser = new JavaScriptSerializer();
             var d = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(f));
-            object arr;
-            if (d != null && d.TryGetValue(key, out arr) && arr is object[])
-                foreach (object o in (object[])arr)
+            object v;
+            if (d == null || !d.TryGetValue(key, out v) || v == null) return list;
+            // JavaScriptSerializer 把 JSON 数组反序列化成 ArrayList，不是 object[]。
+            // 以前判断 object[] 导致路径数组永远为空：找不到 config/log/runtime/driver。
+            var arr = v as System.Collections.IEnumerable;
+            if (arr != null && !(v is string))
+                foreach (object o in arr)
                 {
                     string s = o as string;
                     if (!string.IsNullOrEmpty(s)) list.Add(s);
@@ -609,22 +935,268 @@ internal static class Program
         catch (Exception e) { Console.WriteLine("    启动失败: " + e.Message); _errors++; }
     }
 
-    static void StartSteamVr()
+    // 崩溃后残留的 0 线程 vrserver 空壳不算“运行中”（Kill/WMI 都清不掉，重启前会一直挂着）。
+    static bool SteamVrActuallyRunning()
     {
-        Console.WriteLine("[6] SteamVR");
-        if (Process.GetProcessesByName("vrserver").Length > 0)
+        try
         {
-            Console.WriteLine("    vrserver 已在运行，不重复启动。");
-            return;
+            foreach (Process p in Process.GetProcessesByName("vrserver"))
+            {
+                bool alive = false;
+                try { alive = p.Threads.Count > 0; } catch { }
+                p.Dispose();
+                if (alive) return true;
+            }
         }
-        // 优先从指定目录（6DoF 自定义）直接启动 vrmonitor
+        catch { }
+        return false;
+    }
+
+    static void AddCandidatePath(List<string> list, string path)
+    {
+        if (string.IsNullOrEmpty(path)) return;
+        try
+        {
+            string full = Path.GetFullPath(path);
+            foreach (string s in list)
+                if (string.Equals(s, full, StringComparison.OrdinalIgnoreCase)) return;
+            list.Add(full);
+        }
+        catch { }
+    }
+
+    static List<string> SteamVrConfigFiles()
+    {
+        var list = new List<string>();
+        foreach (string d in ReadPathArray("config")) AddCandidatePath(list, Path.Combine(d, "steamvr.vrsettings"));
         if (!string.IsNullOrEmpty(_steamVrDir))
         {
-            string[] cands = { @"bin\win64\vrmonitor.exe", @"bin\win64\vrstartup.exe",
-                               @"bin\win32\vrmonitor.exe" };
+            AddCandidatePath(list, Path.Combine(_steamVrDir, @"config\steamvr.vrsettings"));
+            AddCandidatePath(list, Path.Combine(_steamVrDir, @"..\..\config\steamvr.vrsettings"));
+        }
+        AddCandidatePath(list, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                            @"openvr\config\steamvr.vrsettings"));
+        return list;
+    }
+
+    // SteamVR 崩溃过的驱动会被标记 blocked_by_safe_mode，即使 enable=true 也跳过加载。
+    // 启动前清掉这三个受管驱动的封锁；enable 状态仍由 SetAddonsForMode 按模式决定。
+    static void ClearSafeModeBlocks()
+    {
+        if (SteamVrActuallyRunning())
+        {
+            Console.WriteLine("    SteamVR 正在运行，跳过安全模式清理（退出后再处理）");
+            return;
+        }
+        var ser = new JavaScriptSerializer();
+        bool any = false;
+        foreach (string f in SteamVrConfigFiles())
+        {
+            try
+            {
+                if (!File.Exists(f)) continue;
+                var d = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(f));
+                if (d == null) continue;
+                var fixedKeys = new List<string>();
+                foreach (string g in ManagedAddons)
+                {
+                    object sec;
+                    var sub = d.TryGetValue(g, out sec) ? sec as Dictionary<string, object> : null;
+                    if (sub != null && sub.Remove("blocked_by_safe_mode")) fixedKeys.Add(g);
+                }
+                if (fixedKeys.Count == 0) continue;
+                string bak = f + ".vrglass.bak";
+                try { if (!File.Exists(bak)) File.Copy(f, bak, true); } catch { }
+                File.WriteAllText(f, ser.Serialize(d), new UTF8Encoding(false));
+                Console.WriteLine("    已解除安全模式封锁: " + string.Join(", ", fixedKeys.ToArray()));
+                any = true;
+            }
+            catch (Exception e) { Console.WriteLine("    安全模式清理失败(" + f + "): " + e.Message); }
+        }
+        if (!any) Console.WriteLine("    无安全模式封锁残留");
+    }
+
+    // 命令行版也要用配置文件里选中的 SteamVR 目录，否则总是退回 steam:// 协议，
+    // 用户选的自定义 2.18.4 绿色版根本没被启动。
+    static string DetectSteamVrDir(int mode)
+    {
+        if (!string.IsNullOrEmpty(_steamVrDir)) return _steamVrDir;
+
+        var cands = new List<string>();
+        string cfg = Path.Combine(ExeDir, "VrGlassLauncher.config.json");
+        try
+        {
+            if (File.Exists(cfg))
+            {
+                var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(cfg));
+                object use6, pref;
+                bool custom6 = d != null && d.TryGetValue("UseCustomVr6Dof", out use6) &&
+                               use6 is bool && (bool)use6;
+                string key = (mode == MODE_6DOF && custom6) ? "SteamVr6Dof" : "SteamVr";
+                if (d != null && d.TryGetValue(key, out pref)) cands.Add(pref as string);
+                if (mode == MODE_3DOF && d != null && d.TryGetValue("SteamVr6Dof", out pref)) cands.Add(pref as string);
+            }
+        }
+        catch { }
+        var rts = ReadPathArray("runtime");
+        for (int i = rts.Count - 1; i >= 0; i--) cands.Add(rts[i]);
+        cands.Add(@"D:\Program Files\Steam\steamapps\common\SteamVR");
+        cands.Add(@"C:\Program Files (x86)\Steam\steamapps\common\SteamVR");
+        cands.Add(@"C:\Program Files\Steam\steamapps\common\SteamVR");
+        foreach (string raw in cands)
+        {
+            if (string.IsNullOrEmpty(raw)) continue;
+            string dir = raw.Trim().TrimEnd('\\', '/');
+            if (dir.Length > 0 && File.Exists(Path.Combine(dir, @"bin\win64\vrmonitor.exe"))) return dir;
+        }
+        return "";
+    }
+
+    static string NoloPayload()
+    {
+        try
+        {
+            string f = Path.Combine(ExeDir, "nolo_sharedmemory.json");
+            if (File.Exists(f))
+            {
+                string s = File.ReadAllText(f, Encoding.UTF8).Trim();
+                if (s.Length > 0) return s;
+            }
+        }
+        catch { }
+        return @"{""serialNumber"":""NOLOVR-001"",""modelNumber"":""NOLOVR driver server""," +
+               @"""adapterIndex"":0,""IPD"":0.064,""secondsFromVsyncToPhotons"":0.005," +
+               @"""displayFrequency"":72,""listenPort"":9944,""listenHost"":""0.0.0.0""," +
+               @"""controlListenPort"":9944,""controlListenHost"":""127.0.0.1""," +
+               @"""useKeyedMutex"":true,""renderWidth"":0,""renderHeight"":0," +
+               @"""enableSound"":true,""soundDevice"":"""",""debugLog"":false," +
+               @"""FovUp"":45,""FovDown"":45,""FovLeft"":45,""FovRight"":45," +
+               @"""enableController"":false,""numberChannel"":2,""supportGpuEncoder"":true," +
+               @"""lowVersionDriver"":true}";
+    }
+
+    static void WriteNoloMapping(MemoryMappedFile map)
+    {
+        byte[] json = Encoding.UTF8.GetBytes(NoloPayload());
+        using (var view = map.CreateViewAccessor(0, NoloMapSize, MemoryMappedFileAccess.ReadWrite))
+        {
+            view.Write(0, json.Length);             // 4 字节小端长度
+            view.WriteArray(4, json, 0, json.Length);
+            view.Flush();
+        }
+    }
+
+    // 隐藏子进程：CLI 主进程退出后仍持有映射，直到驱动完成 Init。
+    static void HoldNoloMapping()
+    {
+        try
+        {
+            MemoryMappedFile map;
+            try { map = MemoryMappedFile.CreateNew(NoloSharedMemoryName, NoloMapSize); }
+            catch (IOException) { map = MemoryMappedFile.OpenExisting(NoloSharedMemoryName); }
+            WriteNoloMapping(map);
+            System.Threading.Thread.Sleep(180000);
+            map.Dispose();
+        }
+        catch { }
+    }
+
+    static bool EnsureNoloSharedMemory()
+    {
+        try
+        {
+            try { _noloMap = MemoryMappedFile.OpenExisting(NoloSharedMemoryName); }
+            catch (IOException)
+            {
+                // GUI 启动器没开时，拉起一个隐藏持有者；映射随进程存活。
+                // 用临时副本运行，避免持有者把正式 exe 锁住导致无法重新编译/替换。
+                string exe = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                try
+                {
+                    string tmp = Path.GetTempPath();
+                    string holderExe = Path.Combine(tmp, "VrGlassOneClick-nolo-holder.exe");
+                    string payloadSrc = Path.Combine(ExeDir, "nolo_sharedmemory.json");
+                    string payloadTmp = Path.Combine(tmp, "nolo_sharedmemory.json");
+                    File.Copy(exe, holderExe, true);
+                    if (File.Exists(payloadSrc)) File.Copy(payloadSrc, payloadTmp, true);
+                    Process.Start(new ProcessStartInfo(holderExe, "--hold-nolo")
+                    {
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        WindowStyle = ProcessWindowStyle.Hidden
+                    });
+                    for (int i = 0; i < 20 && _noloMap == null; i++)
+                    {
+                        System.Threading.Thread.Sleep(100);
+                        try { _noloMap = MemoryMappedFile.OpenExisting(NoloSharedMemoryName); } catch { }
+                    }
+                }
+                catch { }
+            }
+            if (_noloMap == null)
+            {
+                Console.WriteLine("    NOLO 共享内存创建失败：huaweicv1pro 驱动可能卡在 Init");
+                return false;
+            }
+            WriteNoloMapping(_noloMap);
+            Console.WriteLine("    已伪造 NOLO 共享内存（4 字节长度 + NOLO 原版 JSON，驱动 Init 必需）");
+            return true;
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("    NOLO 共享内存失败: " + e.Message);
+            return false;
+        }
+    }
+
+    static void StopSteamVrProcesses()
+    {
+        string[] names = { "vrserver", "vrmonitor", "vrcompositor", "vrdashboard", "vrwebhelper",
+                           "VRGlassCompositor", "virtual_display" };
+        foreach (string n in names)
+            foreach (Process p in Process.GetProcessesByName(n))
+            {
+                try { p.Kill(); } catch { }
+                p.Dispose();
+            }
+    }
+
+    static void StartSteamVr(int mode)
+    {
+        Console.WriteLine("[6] SteamVR");
+        // 不因 vrserver 存在就跳过：残留/空壳 vrserver 会让 SteamVR 一直处于“未启动”，
+        // 直接拉起 vrmonitor，SteamVR 自己会复用已在运行的 vrserver。
+        string dir = DetectSteamVrDir(mode);
+        if (dir.Length > 0) Console.WriteLine("    SteamVR 目录: " + dir);
+
+        int result = LaunchAndVerify(dir);
+        if (result == 2)
+        {
+            // SteamVR 退出/重启的瞬间会把 safe mode 标记写回，刚好抵消启动前的清理。
+            // 这种竞态只重试一次：停干净 → 再清 → 再启动。
+            Console.WriteLine("    检测到 SteamVR 回写安全模式标记，清理后重启一次...");
+            StopSteamVrProcesses();
+            System.Threading.Thread.Sleep(2000);
+            ClearSafeModeBlocks();
+            result = LaunchAndVerify(dir);
+        }
+        if (result == 1) _errors++;
+    }
+
+    static int LaunchAndVerify(string dir)
+    {
+        string logFile = FindNewestVrServerLog(dir);
+        long logStart = 0;
+        try { if (logFile.Length > 0) logStart = new FileInfo(logFile).Length; } catch { }
+
+        string[] cands = { @"bin\win64\vrmonitor.exe", @"bin\win64\vrstartup.exe",
+                           @"bin\win32\vrmonitor.exe" };
+        bool launched = false;
+        if (!string.IsNullOrEmpty(dir))
+        {
             foreach (string rel in cands)
             {
-                string exe = Path.Combine(_steamVrDir, rel);
+                string exe = Path.Combine(dir, rel);
                 if (!File.Exists(exe)) continue;
                 try
                 {
@@ -634,18 +1206,136 @@ internal static class Program
                         UseShellExecute = true
                     });
                     Console.WriteLine("    已启动 " + exe);
-                    return;
+                    launched = true;
+                    break;
                 }
                 catch (Exception e) { Console.WriteLine("    启动 " + exe + " 失败: " + e.Message); }
             }
         }
+        if (!launched)
+        {
+            try
+            {
+                // 回落：走 steam:// 协议，交给 Steam 拉起 vrmonitor
+                Process.Start(new ProcessStartInfo("steam://rungameid/250820") { UseShellExecute = true });
+                Console.WriteLine("    已请求 Steam 启动 SteamVR（steam://rungameid/250820）。");
+            }
+            catch (Exception e) { Console.WriteLine("    启动失败: " + e.Message + "（可手动在 Steam 里启动 SteamVR）"); _errors++; return 0; }
+        }
+        return VerifySteamVr(logFile, logStart);
+    }
+
+    static string FindNewestVrServerLog(string dir)
+    {
+        var logs = new List<string>();
+        foreach (string d in ReadPathArray("log")) AddCandidatePath(logs, Path.Combine(d, "vrserver.txt"));
+        if (!string.IsNullOrEmpty(dir))
+        {
+            AddCandidatePath(logs, Path.Combine(dir, @"..\..\logs\vrserver.txt"));
+            AddCandidatePath(logs, Path.Combine(dir, @"logs\vrserver.txt"));
+        }
+        AddCandidatePath(logs, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                            @"openvr\logs\vrserver.txt"));
+        string best = "";
+        DateTime newest = DateTime.MinValue;
+        foreach (string c in logs)
+        {
+            try
+            {
+                if (!File.Exists(c)) continue;
+                DateTime t = File.GetLastWriteTime(c);
+                if (t > newest) { newest = t; best = c; }
+            }
+            catch { }
+        }
+        return best;
+    }
+
+    static string ReadRange(string path, long start, int maxBytes)
+    {
         try
         {
-            // 回落：走 steam:// 协议，交给 Steam 拉起 vrmonitor
-            Process.Start(new ProcessStartInfo("steam://rungameid/250820") { UseShellExecute = true });
-            Console.WriteLine("    已请求启动 SteamVR（steam://rungameid/250820）。");
+            if (!File.Exists(path) || start < 0) return "";
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                if (start >= fs.Length) return "";
+                long from = Math.Max(start, fs.Length - maxBytes);
+                fs.Seek(from, SeekOrigin.Begin);
+                using (var sr = new StreamReader(fs, Encoding.UTF8, true, 4096))
+                    return sr.ReadToEnd();
+            }
         }
-        catch (Exception e) { Console.WriteLine("    启动失败: " + e.Message + "（可手动在 Steam 里启动 SteamVR）"); _errors++; }
+        catch { return ""; }
+    }
+
+    static string ReadTail(string path, int maxBytes)
+    {
+        try
+        {
+            if (!File.Exists(path)) return "";
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                long start = fs.Length > maxBytes ? fs.Length - maxBytes : 0;
+                fs.Seek(start, SeekOrigin.Begin);
+                using (var sr = new StreamReader(fs, Encoding.UTF8, true, 4096))
+                    return sr.ReadToEnd();
+            }
+        }
+        catch { return ""; }
+    }
+
+    // 进程起来不等于 SteamVR 生效：驱动可能秒报 HmdNotFound(108) 后退出。
+    // 只看本次启动之后新写入的日志，避免复用了旧 vrmonitor 实例时误报上次的结果。
+    // 返回：0=暂无定论/已生效，1=确认 108，2=安全模式标记回写（可重试一次）
+    static int VerifySteamVr(string f, long startOffset)
+    {
+        if (f.Length == 0) { Console.WriteLine("    未找到 vrserver.txt，无法校验 SteamVR 状态"); return 0; }
+        Console.WriteLine("    校验 SteamVR 实际状态（最多等 30 秒）...");
+        long nowLen = 0;
+        string seg = "";
+        for (int i = 0; i < 60; i++)
+        {
+            System.Threading.Thread.Sleep(500);
+            try { nowLen = new FileInfo(f).Length; } catch { break; }
+            if (nowLen > startOffset)
+            {
+                seg = ReadRange(f, Math.Max(startOffset, nowLen - 160 * 1024), 160 * 1024);
+                if (seg.IndexOf("HmdNotFound", StringComparison.OrdinalIgnoreCase) >= 0) break;
+                if (seg.IndexOf("blocked by a previous safe mode", StringComparison.OrdinalIgnoreCase) >= 0) break;
+                if (seg.IndexOf("HwSlamApi", StringComparison.OrdinalIgnoreCase) >= 0) break;
+                if (seg.IndexOf("No connected devices found", StringComparison.OrdinalIgnoreCase) >= 0) break;
+            }
+        }
+        if (seg.Length == 0)
+        {
+            Console.WriteLine("    vrserver.txt 未产生新内容：SteamVR 可能复用了已有实例，请完全退出 SteamVR 后重试");
+            return 0;
+        }
+        int cut = seg.LastIndexOf("SetCurrentBinDirectory", StringComparison.OrdinalIgnoreCase);
+        if (cut >= 0) seg = seg.Substring(cut);
+        if (seg.IndexOf("blocked by a previous safe mode", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            Console.WriteLine("    驱动被 SteamVR 刚回写的安全模式标记跳过（启动竞态）");
+            return 2;
+        }
+        if (seg.IndexOf("HmdNotFound", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            Console.WriteLine("    SteamVR 未生效：驱动报 VRInitError_Init_HmdNotFound(108)");
+            Console.WriteLine("    处置：拔插眼镜 USB-C（尽量插回原来的口）或重启电脑后重试");
+            return 1;
+        }
+        if (seg.IndexOf("HwSlamApi", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            Console.WriteLine("    SteamVR 已生效：huaweiVR 完成 SLAM 初始化");
+            return 0;
+        }
+        if (seg.IndexOf("No connected devices found", StringComparison.OrdinalIgnoreCase) >= 0)
+            Console.WriteLine("    SteamVR 未找到已连接设备，检查眼镜 USB-C / 驱动登记");
+        else if (seg.IndexOf("huaweicv1pro: ===============CServerDriver Init", StringComparison.OrdinalIgnoreCase) >= 0)
+            Console.WriteLine("    huaweicv1pro 已进入 Init 但 30 秒未完成：检查眼镜 USB-C 握手 / NOLO 共享内存服务（稍后查看 " + f + "）");
+        else
+            Console.WriteLine("    SteamVR 已拉起，日志暂无最终驱动结果（稍后查看 " + f + "）");
+        return 0;
     }
 
     // ---------------- 杂项 ----------------
@@ -702,6 +1392,8 @@ internal static class Program
     sealed class Options
     {
         public bool Check, DryRun, NoDisplay, Move, NoNolo, NoSteamVr, Unregister, NoPause, Help, NoElevate;
+        // 内部用：由主进程拉起的共享内存持有者，主进程退出后仍维持驱动所需映射
+        public bool HoldNolo;
         public string SteamVrDir = "";
         public int Mode = MODE_3DOF;
         public Options(string[] a)
@@ -723,6 +1415,7 @@ internal static class Program
                     case "--unregister": Unregister = true; break;
                     case "--no-pause": NoPause = true; break;
                     case "--elevated": NoElevate = true; break;
+                    case "--hold-nolo": HoldNolo = true; break;
                     case "-h": case "--help": Help = true; break;
                     case "--mode":
                         if (i + 1 < a.Length) Mode = ParseMode(a[++i]);

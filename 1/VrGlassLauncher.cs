@@ -18,9 +18,27 @@ using Microsoft.Win32;
 // 额外支持：连接前先启动 CF20 控制器（飞鼠/触摸板/Xbox/Vive 四模式）
 internal static class Program
 {
+    // 让 WinForms 拿到真实物理像素，避免高 DPI 下被系统虚拟化成 125%/150% 的假分辨率。
+    // PER_MONITOR_AWARE_V2 = -4；老系统不支持时退回 SetProcessDPIAware。
+    [DllImport("user32.dll")]
+    static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll", EntryPoint = "SetProcessDpiAwarenessContext")]
+    static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+    static void EnableDpiAwareness()
+    {
+        try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; }
+        catch (EntryPointNotFoundException) { }   // Win8.1 及更早
+        catch (DllNotFoundException) { }
+        catch { }
+        try { SetProcessDPIAware(); } catch { }
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
+        EnableDpiAwareness();
+
         if (args.Length > 0 && args[0] == "--clean")
         {
             var lines = new List<string>();
@@ -74,6 +92,11 @@ internal sealed partial class MainForm : Form
     const int TargetHeight = 1600;
     const int TargetHz = 90;
 
+    // 界面布局按这套逻辑尺寸定义（96 DPI）。运行时按屏幕可用区 + 实际 DPI 等比缩放，
+    // 保证 1280x720/1080p 小屏和 125%/150% 高 DPI 下按钮不被裁掉。
+    const int DesignClientWidth = 880;
+    const int DesignClientHeight = 1236;
+
     // 运行模式（三模块，可随意切换；SteamVR 加载项随模式切换）：
     //   0 = 3DoF：NOLO huaweicv1pro 头显 + CF20 手柄 + SteamVR
     //   1 = 6DoF：华为官方 huaweiVR 头显 + 华为原生光学手柄 + SteamVR（CF20 不参与）
@@ -87,20 +110,119 @@ internal sealed partial class MainForm : Form
         {
             string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
             if (string.IsNullOrEmpty(exeDir)) return "";
-            string p = Path.Combine(exeDir, @"driver\huaweiVR");
+            // 驱动登记用 steamVRDriver\huaweiVR（与注册表 Path 拼出的路径一致）；
+            // 老版本只有 driver\huaweiVR 时回退到它。
+            string p = Path.Combine(exeDir, @"steamVRDriver\huaweiVR");
+            if (Directory.Exists(p)) return p;
+            p = Path.Combine(exeDir, @"driver\huaweiVR");
             return Directory.Exists(p) ? p : "";
         }
     }
 
-    // 投屏程序（CI 用 MinGW-w64 编译 HwVRDesktop.exe，随包分发在 exe 同目录）
+    // 6DoF 关键：driver_huaweiVR.dll 从注册表读安装根目录，而不是从自身路径推断。
+    // 参考版逆向结论：HKCU\SOFTWARE\HuaweiPCVRAssistant\Path 指向驱动包根（含 steamVRDriver\huaweiVR）。
+    // 不写这个键，驱动 Init 会去找助手自己的目录，找不到 data\map\Map_*.bin（SLAM 地图），卡死到 watchdog 超时。
+    const string HwPcvrRegKey = @"SOFTWARE\HuaweiPCVRAssistant";
+
+    static string ReadHwInstallPath()
+    {
+        try
+        {
+            using (RegistryKey k = Registry.CurrentUser.OpenSubKey(HwPcvrRegKey))
+                if (k != null) return k.GetValue("Path", "") as string ?? "";
+        }
+        catch { }
+        return "";
+    }
+
+    static void WriteHwInstallPath(string packRoot, string steamVrDir, Action<string> log)
+    {
+        try
+        {
+            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(HwPcvrRegKey))
+            {
+                k.SetValue("Path", packRoot, RegistryValueKind.String);
+                if (!string.IsNullOrEmpty(steamVrDir))
+                    k.SetValue("SteamVRInstalledPath", steamVrDir, RegistryValueKind.String);
+            }
+            log("    [6DoF] 驱动根路径已写入注册表: " + packRoot);
+        }
+        catch (Exception e) { log("    [6DoF] 写注册表失败: " + e.Message); }
+    }
+
+    // 6DoF 助手（HwPCVRAssistant.exe）提供头部 6DoF 追踪；它启动后会把注册表 Path
+    // 改回自己的安装目录，所以启动后必须再写回驱动包根路径（参考版同样处理）。
+    static string FindHwAssistant()
+    {
+        try
+        {
+            string cfg = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "VrGlassLauncher.config.json");
+            if (File.Exists(cfg))
+            {
+                var ser = new JavaScriptSerializer();
+                var d = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(cfg));
+                object v;
+                if (d != null && d.TryGetValue("Assistant", out v))
+                {
+                    string p = v as string;
+                    if (!string.IsNullOrEmpty(p) && File.Exists(p)) return p;
+                }
+            }
+        }
+        catch { }
+        string[] cands = {
+            @"D:\Program Files (x86)\HwPCVR Assistant\HwPCVRAssistant.exe",
+            @"C:\Program Files\HwPCVR Assistant\HwPCVRAssistant.exe",
+            @"C:\Program Files (x86)\HwPCVR Assistant\HwPCVRAssistant.exe"
+        };
+        foreach (string c in cands) if (File.Exists(c)) return c;
+        return "";
+    }
+
+    static bool StartHwAssistant(string packRoot, string vr, Action<string> log)
+    {
+        string asst = FindHwAssistant();
+        if (asst.Length == 0)
+        {
+            log("    未找到 PCVR 助手（6DoF 追踪需要）；驱动仍会启动，但头显可能无法定位");
+            return false;
+        }
+        try
+        {
+            if (ProcAlive("HwPCVRAssistant")) log("    PCVR 助手已在运行，复用");
+            else
+            {
+                Process.Start(new ProcessStartInfo(asst)
+                {
+                    WorkingDirectory = Path.GetDirectoryName(asst),
+                    UseShellExecute = true
+                });
+                log("    已启动 PCVR 助手（6DoF 追踪）: " + asst);
+                Thread.Sleep(2000);
+            }
+            // 助手启动会改写注册表 Path，这里写回驱动包根路径
+            WriteHwInstallPath(packRoot, vr, log);
+            return true;
+        }
+        catch (Exception e) { log("    启动 PCVR 助手失败: " + e.Message); return false; }
+    }
+
+    // 投屏程序：打包版与启动器同目录；源码版在 desktop-mode\ 子目录。
+    // 两种布局都要能找到，否则投屏模式一启动就报“程序缺失”。
     static string CastExe
     {
         get
         {
             string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
             if (string.IsNullOrEmpty(exeDir)) return "";
-            string p = Path.Combine(exeDir, "HwVRDesktop.exe");
-            return File.Exists(p) ? p : "";
+            string[] cands = {
+                Path.Combine(exeDir, "HwVRDesktop.exe"),
+                Path.Combine(exeDir, @"desktop-mode\HwVRDesktop.exe"),
+                Path.Combine(Environment.CurrentDirectory, "HwVRDesktop.exe"),
+                Path.Combine(Environment.CurrentDirectory, @"desktop-mode\HwVRDesktop.exe")
+            };
+            foreach (string p in cands) if (File.Exists(p)) return p;
+            return "";
         }
     }
 
@@ -175,9 +297,10 @@ internal sealed partial class MainForm : Form
     public MainForm()
     {
         Text = "HUAWEI VR Glass 启动器 (三模式)";
-        // 加高以容纳三模式专属设置区（3DoF CF20 / 6DoF 手柄姿态 / 投屏设置，y=452..922）
-        ClientSize = new Size(880, 1236);
-        MinimumSize = new Size(896, 1176);
+        // 加高以容纳三模式专属设置区（3DoF CF20 / 6DoF 手柄姿态 / 投屏设置，y=452..922）。
+        // 实际显示尺寸在 OnLoad 里按屏幕分辨率/DPI 重算，这里只保存设计基准。
+        AutoScaleMode = AutoScaleMode.None;   // DPI 缩放由 AdaptUiToScreen 统一处理，避免双重缩放
+        ClientSize = new Size(DesignClientWidth, DesignClientHeight);
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Microsoft YaHei UI", 9F);
 
@@ -446,7 +569,7 @@ internal sealed partial class MainForm : Form
         var grpLog = new GroupBox();
         grpLog.Text = "日志";
         grpLog.SetBounds(12, 1084, 856, 138);
-        grpLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        // 不使用 Anchor：界面整体按分辨率等比缩放，Anchor 会在缩放时把日志区拉变形
         Controls.Add(grpLog);
 
         txtLog = new TextBox();
@@ -456,7 +579,6 @@ internal sealed partial class MainForm : Form
         txtLog.BackColor = Color.White;
         txtLog.Font = new Font("Consolas", 9F);
         txtLog.SetBounds(10, 20, 836, 110);
-        txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         grpLog.Controls.Add(txtLog);
 
         // 三模式专属设置面板（投屏设置 / 6DoF 手柄姿态）：在模式面板下方按模式互斥显示
@@ -495,6 +617,100 @@ internal sealed partial class MainForm : Form
             }
             ReleaseNoloSharedMemory();
         };
+    }
+
+    // ================= 分辨率 / DPI 适配 =================
+    bool _uiScaled;
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        if (!_uiScaled)
+        {
+            _uiScaled = true;
+            AdaptUiToScreen();
+        }
+    }
+
+    // 把 96 DPI 下定义的设计尺寸，等比映射到当前显示器可用工作区。
+    // 控件位置/尺寸按 kx/ky 缩放；字体点数只按 fit 缩放（GDI+ 已按 DPI 放大点数对应的物理像素），
+    // 避免在高 DPI 下重复放大。空间实在放不下时保留最小可读比例并启用滚动。
+    void AdaptUiToScreen()
+    {
+        Rectangle work;
+        try { work = Screen.FromControl(this).WorkingArea; }
+        catch { work = Screen.PrimaryScreen != null ? Screen.PrimaryScreen.WorkingArea : Rectangle.Empty; }
+        if (work.Width < 400 || work.Height < 300) work = new Rectangle(0, 0, 1024, 768);
+
+        float dpiX = 96f, dpiY = 96f;
+        try
+        {
+            using (Graphics g = CreateGraphics()) { dpiX = g.DpiX; dpiY = g.DpiY; }
+        }
+        catch { }
+        if (dpiX <= 0) dpiX = 96f;
+        if (dpiY <= 0) dpiY = 96f;
+        float sx = dpiX / 96f, sy = dpiY / 96f;
+
+        // 先算「相对 96 DPI 的显示比例」fit，再换算成控件的像素缩放系数。
+        float fit = Math.Min((float)(work.Width - 24) / (DesignClientWidth * sx),
+                             (float)(work.Height - 24) / (DesignClientHeight * sy));
+        if (fit > 1f) fit = 1f;          // 大屏不强行放大
+        const float MinFit = 0.62f;      // 再小字就难读了，改用滚动条
+        if (fit < MinFit) fit = MinFit;
+
+        float kx = fit * sx, ky = fit * sy;
+        Font = ScaleFont(Font, fit);
+        ScaleControlTree(Controls, kx, ky, fit);
+
+        int cw = Math.Max(320, (int)Math.Ceiling(DesignClientWidth * kx));
+        int ch = Math.Max(240, (int)Math.Ceiling(DesignClientHeight * ky));
+        if (cw > work.Width - 8 || ch > work.Height - 8)
+        {
+            AutoScroll = true;
+            AutoScrollMinSize = new Size(cw, ch);
+            cw = Math.Min(cw, work.Width - 8);
+            ch = Math.Min(ch, work.Height - 8);
+        }
+        ClientSize = new Size(cw, ch);
+
+        // 窗口边框/标题栏尺寸在 ClientSize 赋值后已确定，用它设置合理的最小尺寸。
+        int frameW = Width - ClientSize.Width;
+        int frameH = Height - ClientSize.Height;
+        MinimumSize = new Size(Math.Min(cw + frameW, work.Width), Math.Min(ch + frameH, work.Height));
+        StartPosition = FormStartPosition.Manual;
+        Left = Math.Max(work.Left, work.Left + (work.Width - Width) / 2);
+        Top = Math.Max(work.Top, work.Top + (work.Height - Height) / 2);
+    }
+
+    static int ScaleInt(int v, float k)
+    {
+        return (int)Math.Round(v * k);
+    }
+
+    static Font ScaleFont(Font f, float factor)
+    {
+        if (f == null || Math.Abs(factor - 1f) < 0.005f) return f;
+        float pt = f.SizeInPoints * factor;
+        if (pt < 5f) pt = 5f;
+        return new Font(f.FontFamily, pt, f.Style, f.Unit, f.GdiCharSet, f.GdiVerticalFont);
+    }
+
+    static void ScaleControlTree(Control.ControlCollection controls, float kx, float ky, float fontFactor)
+    {
+        foreach (Control c in controls)
+        {
+            c.SetBounds(ScaleInt(c.Left, kx), ScaleInt(c.Top, ky),
+                        Math.Max(1, ScaleInt(c.Width, kx)), Math.Max(1, ScaleInt(c.Height, ky)));
+            if (c.Font != null) c.Font = ScaleFont(c.Font, fontFactor);
+
+            ListView lv = c as ListView;
+            if (lv != null)
+                foreach (ColumnHeader col in lv.Columns)
+                    if (col.Width > 0) col.Width = Math.Max(24, ScaleInt(col.Width, kx));
+
+            if (c.Controls.Count > 0) ScaleControlTree(c.Controls, kx, ky, fontFactor);
+        }
     }
 
     // ================= 三模式切换 =================
@@ -928,6 +1144,15 @@ internal sealed partial class MainForm : Form
             // ===== 6DoF 模式：华为官方 huaweiVR 驱动（头显 + 原生左右手柄）=====
             bool is6 = (mode == MODE_6DOF);
             log("[4/6] SteamVR 外部驱动登记" + (is6 ? "（6DoF：huaweiVR）" : "（3DoF：huaweicv1pro + cf20vive）"));
+            if (is6 && HuaweiVrDriverDir.Length > 0)
+            {
+                // driver_huaweiVR.dll 硬编码按 <注册表Path>\steamVRDriver\huaweiVR\bin\win64\ 找
+                // VR6DOF.dll 和 data\map\Map_*.bin；不写就找不到地图，Init 卡死 21 秒 →
+                // watchdog 杀掉 → safe mode 拉黑 → HmdNotFound(108)。注册表 Path 必须指向包根。
+                string packRoot = Path.GetDirectoryName(Path.GetDirectoryName(HuaweiVrDriverDir));
+                log("    [6DoF] 原注册表 Path: " + (ReadHwInstallPath().Length > 0 ? ReadHwInstallPath() : "(无)"));
+                WriteHwInstallPath(packRoot, vr, log);
+            }
             CleanSafeModeBlocks(log);
             string reg = FindVrPathRegFor(vr);
             if (reg == null) { log("    未找到 vrpathreg.exe，跳过驱动登记"); err++; }
@@ -962,7 +1187,12 @@ internal sealed partial class MainForm : Form
             log("[5/6] 外设与追踪服务");
             if (is6)
             {
-                log("    6DoF：姿态由 huaweiVR 驱动内置 SLAM（头显双摄 + 原生手柄）提供，跳过 CF20 / NOLO 共享内存。");
+                log("    6DoF：华为官方驱动 + PCVR 助手（提供 6DoF 头部追踪），跳过 CF20 / NOLO 共享内存。");
+                if (HuaweiVrDriverDir.Length > 0)
+                {
+                    string packRoot = Path.GetDirectoryName(Path.GetDirectoryName(HuaweiVrDriverDir));
+                    StartHwAssistant(packRoot, vr, log); // 助手会改写注册表 Path，内部已复位
+                }
             }
             else
             {
@@ -974,7 +1204,12 @@ internal sealed partial class MainForm : Form
             Thread.Sleep(2000);
 
             log("[6/6] 启动 SteamVR");
-            if (doVr) StartSteamVr(vr, log);
+            if (doVr)
+            {
+                long logStart = NewestVrServerLogLength(vr);
+                string launched = StartSteamVr(vr, log);
+                if (launched.Length > 0) err += VerifySteamVr(vr, logStart, log);
+            }
             else log("    已跳过 SteamVR 启动");
         }
         catch (Exception e)
@@ -1038,7 +1273,7 @@ internal sealed partial class MainForm : Form
         bool imu = PnpExists("%VID_12D1&PID_1092%");
         log("[设备] IMU HID VID_12D1&PID_1092: " + (imu ? "OK" : "缺失"));
         if (!imu) err++;
-        log("[设备] 6DoF 套件 VID_12D1&PID_3A09: " + (PnpExists("%VID_12D1&PID_3A09%") ? "OK" : "无（可选）"));
+        log("[设备] 6DoF 套件 VID_12D1&PID_3A09: " + PnpStateText("%VID_12D1&PID_3A09%"));
 
         string gpu = GpuName();
         log("[显卡] " + gpu);
@@ -1262,9 +1497,15 @@ internal sealed partial class MainForm : Form
             if (string.IsNullOrEmpty(d)) continue;
             if (Normalize(d) == Normalize(keepDriver)) continue;
             if (!string.IsNullOrEmpty(keepCf) && Normalize(d) == Normalize(keepCf)) continue;
-            bool noloCtl = Normalize(d).IndexOf(@"\noloalldrivers\nolo", StringComparison.Ordinal) >= 0;
+            string nd = Normalize(d);
+            // NOLO 官方老驱动（NoloAllDrivers\nolo=nolo 手柄、NoloAllDrivers\driver=nolo_vr）
+            // 与本方案 3DoF（huaweicv1pro + cf20vive）冲突：nolo_vr Init 会卡 21 秒触发
+            // watchdog → safe mode → 把 huaweicv1pro/cf20vive 一起拉黑 → 全部报 108。
+            // 这两条无论 NOLO 是否安装都必须剔除；我们只要 NOLO_HOME.exe 的 ZMQ 服务，不用它的驱动。
+            bool noloCtl = nd.IndexOf(@"\noloalldrivers\nolo", StringComparison.Ordinal) >= 0 ||
+                           nd.IndexOf(@"\noloalldrivers\driver", StringComparison.Ordinal) >= 0;
             if (!Directory.Exists(d)) drop.Add(d);
-            else if (noloCtl && !realNolo) drop.Add(d);
+            else if (noloCtl) drop.Add(d);
         }
         if (drop.Count == 0) { log("    外部驱动列表干净（只保留精简包驱动）"); return; }
         foreach (string d in drop) RunVrPathReg(vrpathreg, "removedriver", d, log);
@@ -1616,13 +1857,14 @@ internal sealed partial class MainForm : Form
         catch (Exception e) { log("        启动失败: " + e.Message); }
     }
 
-    static void StartSteamVr(string dir, Action<string> log)
+    // 返回实际拉起的 exe 路径（空串表示只请求了 steam:// 或启动失败），供启动后校验使用。
+    static string StartSteamVr(string dir, Action<string> log)
     {
-        if (ProcAlive("vrserver")) { log("    vrserver 已在运行，不重复启动。"); return; }
-
+        // 不再因为 vrserver 存在就跳过：残留/空壳 vrserver 会让 SteamVR 永远停在“未启动”，
+        // 直接拉起 vrmonitor 更可靠，SteamVR 自己会复用已在运行的 vrserver。
         if (!string.IsNullOrEmpty(dir))
         {
-            string[] cands = { @"bin\win64\vrmonitor.exe", @"bin\win64\vrstartup.exe" };
+            string[] cands = { @"bin\win64\vrmonitor.exe", @"bin\win64\vrstartup.exe", @"bin\win32\vrmonitor.exe" };
             foreach (string rel in cands)
             {
                 string exe = Path.Combine(dir, rel);
@@ -1635,9 +1877,9 @@ internal sealed partial class MainForm : Form
                         UseShellExecute = true
                     });
                     log("    已启动 " + exe);
-                    return;
+                    return exe;
                 }
-                catch (Exception e) { log("    启动 " + exe + " 失败: " + e.Message + "，尝试回落到 Steam"); }
+                catch (Exception e) { log("    启动 " + exe + " 失败: " + e.Message + "，尝试下一个入口 / 回落到 Steam"); }
             }
             log("    所选目录下没有 vrmonitor.exe / vrstartup.exe");
         }
@@ -1648,6 +1890,146 @@ internal sealed partial class MainForm : Form
             log("    已请求 Steam 启动 SteamVR（steam://rungameid/250820）");
         }
         catch (Exception e) { log("    启动失败: " + e.Message + "（可手动在 Steam 里启动 SteamVR）"); }
+        return "";
+    }
+
+    // 进程起来 ≠ SteamVR 生效：huaweiVR 可能在毫秒级报 HmdNotFound(108) 后退出。
+    // 读 vrserver.txt 尾部做结果校验；日志路径取自 openvrpaths.vrpath，不写死 LocalAppData。
+    static long NewestVrServerLogLength(string vr)
+    {
+        string best = "";
+        DateTime newest = DateTime.MinValue;
+        foreach (string c in SteamVrLogFiles(vr))
+        {
+            try
+            {
+                if (!File.Exists(c)) continue;
+                DateTime t = File.GetLastWriteTime(c);
+                if (t > newest) { newest = t; best = c; }
+            }
+            catch { }
+        }
+        if (best.Length == 0) return 0;
+        try { return new FileInfo(best).Length; } catch { return 0; }
+    }
+
+    static int VerifySteamVr(string vr, long startOffset, Action<string> log)
+    {
+        string f = "";
+        DateTime newest = DateTime.MinValue;
+        foreach (string c in SteamVrLogFiles(vr))
+        {
+            try
+            {
+                if (!File.Exists(c)) continue;
+                DateTime t = File.GetLastWriteTime(c);
+                if (t > newest) { newest = t; f = c; }
+            }
+            catch { }
+        }
+        log("    校验 SteamVR 实际状态（等待 vrserver 出结果）...");
+        if (f.Length == 0)
+        {
+            log("    未找到 vrserver.txt，无法校验 SteamVR 状态");
+            return 0;
+        }
+        // 只读本次启动之后新增的日志，避免复用旧 vrmonitor 实例时误报上次结果。
+        long nowLen = 0;
+        string seg = "";
+        for (int i = 0; i < 20; i++)
+        {
+            Thread.Sleep(500);
+            try { nowLen = new FileInfo(f).Length; } catch { break; }
+            if (nowLen > startOffset)
+            {
+                long from = Math.Max(startOffset, nowLen - 160 * 1024);
+                seg = ReadRange(f, from, 160 * 1024);
+                if (seg.IndexOf("HmdNotFound", StringComparison.OrdinalIgnoreCase) >= 0) break;
+                if (seg.IndexOf("HwSlamApi", StringComparison.OrdinalIgnoreCase) >= 0) break;
+                if (seg.IndexOf("No connected devices found", StringComparison.OrdinalIgnoreCase) >= 0) break;
+            }
+        }
+        if (seg.Length == 0)
+        {
+            log("    vrserver.txt 未产生新内容：SteamVR 可能复用了已有实例，请完全退出 SteamVR 后重试");
+            return 0;
+        }
+        // 只看本次运行那一段，避免误读上一次的残留
+        int cut = seg.LastIndexOf("SetCurrentBinDirectory", StringComparison.OrdinalIgnoreCase);
+        if (cut >= 0) seg = seg.Substring(cut);
+        if (seg.IndexOf("HmdNotFound", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            log("    SteamVR 未生效：huaweiVR 驱动报 VRInitError_Init_HmdNotFound(108)");
+            log("    处置：拔插眼镜 USB-C（尽量插回原来的口）或重启电脑后重试");
+            log("          眼镜屏在线也照样报 108，属硬件握手层，软件侧清残留已无用");
+            return 1;
+        }
+        if (seg.IndexOf("HwSlamApi", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            log("    SteamVR 已生效：huaweiVR 驱动完成 SLAM 初始化");
+            return 0;
+        }
+        log("    SteamVR 进程在运行，但日志里还没有驱动初始化结果（稍等页面提示）");
+        return 0;
+    }
+
+    static string ReadRange(string path, long start, int maxBytes)
+    {
+        try
+        {
+            if (!File.Exists(path) || start < 0) return "";
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                if (start >= fs.Length) return "";
+                fs.Seek(Math.Max(start, fs.Length - maxBytes), SeekOrigin.Begin);
+                using (var sr = new StreamReader(fs, Encoding.UTF8, true, 4096))
+                    return sr.ReadToEnd();
+            }
+        }
+        catch { return ""; }
+    }
+
+    static string ReadTail(string path, int maxBytes)
+    {
+        try
+        {
+            if (!File.Exists(path)) return "";
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                long start = fs.Length > maxBytes ? fs.Length - maxBytes : 0;
+                fs.Seek(start, SeekOrigin.Begin);
+                using (var sr = new StreamReader(fs, Encoding.UTF8, true, 4096))
+                    return sr.ReadToEnd();
+            }
+        }
+        catch { return ""; }
+    }
+
+    static List<string> SteamVrLogFiles(string vr)
+    {
+        var list = new List<string>();
+        foreach (string d in ReadPathArray("log")) AddCandidatePath(list, Path.Combine(d, "vrserver.txt"));
+        if (!string.IsNullOrEmpty(vr))
+        {
+            AddCandidatePath(list, Path.Combine(vr, @"..\..\logs\vrserver.txt"));
+            AddCandidatePath(list, Path.Combine(vr, @"logs\vrserver.txt"));
+        }
+        AddCandidatePath(list, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                            @"openvr\logs\vrserver.txt"));
+        return list;
+    }
+
+    static void AddCandidatePath(List<string> list, string path)
+    {
+        if (string.IsNullOrEmpty(path)) return;
+        try
+        {
+            string full = Path.GetFullPath(path);
+            foreach (string s in list)
+                if (string.Equals(s, full, StringComparison.OrdinalIgnoreCase)) return;
+            list.Add(full);
+        }
+        catch { }
     }
 
     // ================= UI 辅助 =================
@@ -1844,6 +2226,28 @@ internal sealed partial class MainForm : Form
         }
         catch { }
         return false;
+    }
+
+    // 6DoF 摄像头可能是"幽灵设备"（CM_PROB_PHANTOM：曾插过但现在没连），
+    // PnpExists 仍返回 true，但驱动拿不到画面 → 秒报 108。这里区分状态。
+    static string PnpStateText(string like)
+    {
+        try
+        {
+            using (var s = new ManagementObjectSearcher(
+                "SELECT DeviceID,Status,ConfigManagerErrorCode FROM Win32_PnPEntity WHERE DeviceID LIKE '" + like.Replace("'", "''") + "'"))
+            using (var r = s.Get())
+                foreach (ManagementObject o in r)
+                {
+                    uint err = 0;
+                    try { object v = o["ConfigManagerErrorCode"]; if (v != null) err = Convert.ToUInt32(v); } catch { }
+                    string st = o["Status"] as string ?? "";
+                    return (err == 0 && st.Equals("OK", StringComparison.OrdinalIgnoreCase))
+                        ? "OK" : "幽灵/未就绪（重插 6DoF 摄像头 USB）";
+                }
+        }
+        catch { }
+        return "无";
     }
 
     static string GpuName()
@@ -2151,17 +2555,21 @@ internal sealed partial class MainForm : Form
 
     static string FindSteamVrSettings()
     {
-        // 优先：当前选用的 SteamVR 运行目录下自带的 config\steamvr.vrsettings
-        // （绿色版 / 自定义目录的 SteamVR 常把配置放在自己目录下）
-        if (!string.IsNullOrEmpty(_activeVrRuntime))
-        {
-            string p = Path.Combine(_activeVrRuntime, @"config\steamvr.vrsettings");
-            if (File.Exists(p)) return p;
-        }
+        // 优先：openvrpaths.vrpath 登记的 config 目录，这才是 SteamVR 真正读取的那份。
+        // 机器上可能同时存在 <SteamVR>\config\steamvr.vrsettings（备份/绿色版残留），
+        // 先读它会让模式切换写进一个不生效的文件。
         foreach (string cfgDir in ReadPathArray("config"))
         {
             if (string.IsNullOrEmpty(cfgDir)) continue;
             string p = Path.Combine(cfgDir, "steamvr.vrsettings");
+            if (File.Exists(p)) return p;
+        }
+        // 回退：所选 SteamVR 运行目录自带的 config（绿色版可能只登记 runtime）
+        if (!string.IsNullOrEmpty(_activeVrRuntime))
+        {
+            string p = Path.Combine(_activeVrRuntime, @"config\steamvr.vrsettings");
+            if (File.Exists(p)) return p;
+            p = Path.Combine(_activeVrRuntime, @"..\..\config\steamvr.vrsettings");
             if (File.Exists(p)) return p;
         }
         return null;
@@ -2206,6 +2614,23 @@ internal sealed partial class MainForm : Form
         return mode == MODE_6DOF ? "6DoF" : (mode == MODE_CAST ? "投屏" : "3DoF");
     }
 
+    // 崩溃后残留的 0 线程 vrserver 空壳不算“正在运行”，否则加载项永远写不进去。
+    static bool SteamVrActuallyRunning()
+    {
+        try
+        {
+            foreach (Process p in Process.GetProcessesByName("vrserver"))
+            {
+                bool alive = false;
+                try { alive = p.Threads.Count > 0; } catch { }
+                p.Dispose();
+                if (alive) return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
     static void WriteAddons(Func<string, bool> wanted, string what, Action<string> log)
     {
         string settings = FindSteamVrSettings();
@@ -2215,7 +2640,7 @@ internal sealed partial class MainForm : Form
             return;
         }
         // SteamVR 运行中写文件会被其退出时的写回覆盖；跳过并提示。
-        if (ProcAlive("vrserver"))
+        if (SteamVrActuallyRunning())
         {
             log("    SteamVR 正在运行，跳过" + what + "（退出 SteamVR 后再生效）");
             return;
@@ -2257,7 +2682,7 @@ internal sealed partial class MainForm : Form
     // SteamVR 崩溃后会把驱动标记为 blocked_by_safe_mode，导致驱动不再加载
     static void CleanSafeModeBlocks(Action<string> log)
     {
-        if (ProcAlive("vrserver"))
+        if (SteamVrActuallyRunning())
         {
             log("    SteamVR 正在运行，跳过安全模式清理（请先退出 SteamVR）");
             return;

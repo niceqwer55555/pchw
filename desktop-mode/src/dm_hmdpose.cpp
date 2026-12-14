@@ -3,6 +3,8 @@
 #include "dm_log.h"
 #include <stdio.h>
 #include <cmath>
+#include <string>
+#include <vector>
 
 typedef void* (*PFN_Create)();
 typedef void* (*PFN_Pose)(void* out);
@@ -17,16 +19,47 @@ static const wchar_t* kCandidates[] = {
 bool DmHmdPose::Start() {
     DmLog("姿态源：开始加载官方 Hmd.dll");
     if (dll) return true;
-    wchar_t dir[MAX_PATH] = {0};
-    for (int i = 0; kCandidates[i]; i++) {
-        wchar_t probe[MAX_PATH];
-        swprintf(probe, MAX_PATH, L"%ls\\Hmd.dll", kCandidates[i]);
-        if (GetFileAttributesW(probe) != INVALID_FILE_ATTRIBUTES) { wcscpy(dir, kCandidates[i]); break; }
-    }
-    if (!dir[0]) { DmLog("姿态源：官方 Hmd.dll 没找到"); return false; }
 
-    SetDllDirectoryW(dir);
-    SetCurrentDirectoryW(dir);
+    // 候选目录：打包版 exe 同目录 → 源码布局的随包驱动目录 → 华为助手注册表 Path → 老硬编码路径。
+    // 之前只查两条写死的 C:\ 路径，源码版/自定义目录里明明有 Hmd.dll 却总是“没找到”，
+    // 导致官方姿态源永远加载不上，只能退回自研 HID 陀螺。
+    std::vector<std::wstring> cands;
+    wchar_t exe[MAX_PATH] = {0};
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    wchar_t* slash = wcsrchr(exe, L'\\');
+    if (slash) *(slash + 1) = 0;
+    std::wstring exeDir(exe);
+    cands.push_back(exeDir);
+    cands.push_back(exeDir + L"..\\driver\\huaweicv1pro\\bin\\win64\\");
+    cands.push_back(exeDir + L"..\\steamVRDriver\\huaweiVR\\bin\\win64\\");
+    cands.push_back(exeDir + L"..\\driver\\huaweiVR\\bin\\win64\\");
+
+    HKEY hk = NULL;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"SOFTWARE\\HuaweiPCVRAssistant", 0, KEY_READ, &hk) == ERROR_SUCCESS) {
+        wchar_t path[MAX_PATH] = {0};
+        DWORD sz = sizeof(path);
+        if (RegQueryValueExW(hk, L"Path", NULL, NULL, (LPBYTE)path, &sz) == ERROR_SUCCESS && path[0]) {
+            std::wstring root(path);
+            if (root[root.size() - 1] != L'\\') root += L'\\';
+            cands.push_back(root + L"steamVRDriver\\huaweiVR\\bin\\win64\\");
+            cands.push_back(root + L"driver\\huaweiVR\\bin\\win64\\");
+        }
+        RegCloseKey(hk);
+    }
+    for (int i = 0; kCandidates[i]; i++) cands.push_back(kCandidates[i]);
+
+    std::wstring dir;
+    for (size_t i = 0; i < cands.size(); i++) {
+        std::wstring d = cands[i];
+        if (!d.empty() && d[d.size() - 1] != L'\\') d += L'\\';
+        std::wstring probe = d + L"Hmd.dll";
+        if (GetFileAttributesW(probe.c_str()) != INVALID_FILE_ATTRIBUTES) { dir = d; break; }
+    }
+    if (dir.empty()) { DmLog("姿态源：官方 Hmd.dll 没找到"); return false; }
+    DmLog("姿态源：找到 Hmd.dll 目录 %ls", dir.c_str());
+
+    SetDllDirectoryW(dir.c_str());
+    SetCurrentDirectoryW(dir.c_str());
     dll = LoadLibraryW(L"Hmd.dll");
     if (!dll) { DmLog("加载 Hmd.dll 失败（err=%lu）", GetLastError()); return false; }
 

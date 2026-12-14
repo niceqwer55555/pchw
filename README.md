@@ -15,6 +15,10 @@
 - 切换模块即刻改写 `steamvr.vrsettings` 里对应驱动的 `enable` 与外部驱动登记组合（SteamVR 运行中会跳过，退出后生效）。
 - 退出启动器时对称禁用全部加载项，避免常驻占用；配置项 `AutoManageAddons` 可关闭自动管理。
 - 命令行版 `VrGlassOneClick.exe` 同样支持 `--mode 3dof|6dof|cast`：按模块登记驱动、切换加载项、启动投屏（`--help` 查看全部选项）。
+- SteamVR 启动不再因残留/空壳 `vrserver` 而跳过；启动后读取 `vrserver.txt` **本次新增内容**校验是真正初始化成功还是报 `HmdNotFound(108)`，结果写进日志。
+- 启动前会按 `openvrpaths.vrpath` 定位真实 `steamvr.vrsettings`，优先于 `<SteamVR>\config` 下可能不生效的副本；同时清掉驱动被 SteamVR 写回的 `blocked_by_safe_mode` 标记。若检测到启动竞态（SteamVR 退出瞬间回写黑名单），命令行版会清理后再自动重启一次。
+- 命令行版不传 `--steamvr-dir` 时也会读取 `VrGlassLauncher.config.json` 选中的 SteamVR 目录，直接启动 `vrmonitor.exe`，不再总是退回 `steam://` 协议。
+- 命令行版补齐了 GUI 才有的 `[0/6]` 清理：先结束残留 SteamVR 进程、删除 `vrserver_crash_timestamp.txt`，登记当前模式驱动后剔除 ALVR / 6DoF 等无关外部驱动；3DoF 下还会伪造 `huaweicv1pro` 驱动 Init 必需的 NOLO 命名共享内存（隐藏子进程持有，临时副本运行不锁 exe）。
 
 ## 模式专属设置窗口（切换模式即切换设置区）
 
@@ -27,7 +31,28 @@
 | **投屏** | 投屏设置：投影屏幕多屏管理（自动过滤眼镜屏）、距离 / 大小 / 曲面 / 透明度 / 背景亮度、背景模式（含双目摄像头透视）、3D 模式、跟随头动；写入 `desktop_mode.ini`，投屏程序 0.6s 内热重载（参考 HwVRGlassLite 的 `deskpanel.h`） |
 
 - 6DoF 自定义 SteamVR 在配置文件里对应 `SteamVr6Dof` 与 `UseCustomVr6Dof` 字段；命令行版用 `--steamvr-dir DIR` 指定。
+- 6DoF 启动前会自动把 `HKCU\SOFTWARE\HuaweiPCVRAssistant\Path` 指向包根（驱动按此路径找 `steamVRDriver\huaweiVR\bin\win64` 的 SLAM 地图），并启动 PCVR 助手做头部追踪；助手改写 Path 后会自动复位。随包已含 `steamVRDriver\huaweiVR\bin\win64\data\map\Map_*.bin`。若 6DoF 摄像头（VID_12D1&PID_3A09）显示「幽灵/未就绪」，重新插紧其 USB 再启动。
 - 手柄姿态首次应用时，会把出厂渲染模型自动备份到 `pose_baseline\`，之后每次都从基准重算，不会越调越飘。
+
+## 界面分辨率 / DPI 适配
+
+启动器界面按 96 DPI 下的 `880x1236` 逻辑尺寸定义，启动时按当前屏幕的**可用工作区**和**实际 DPI**统一等比缩放：
+
+- 进程启用 Per-Monitor DPI Awareness（V2，老系统回退到 `SetProcessDPIAware`），避免高 DPI 下被系统虚拟化；
+- 控件位置/尺寸、ListView 列宽、字体点数同步缩放，大屏不强行放大；
+- 屏幕太小（低于最小可读比例 0.62）时启用滚动条，按钮不会被裁掉；
+- 日志区不再使用四向 Anchor，避免缩放时被拉变形。
+
+投屏程序 `HwVRDesktop.exe` 的面板渲染分辨率本来就跟眼镜屏实际分辨率走（每眼半宽 × 超采样倍数），无头调试才回退 `3200x1600`；眼镜屏识别优先看设备名 `HWV/HUAWEI`，不依赖固定分辨率。
+
+启动器（GUI / CLI）查找投屏程序时兼容两种布局：打包版与启动器同目录，源码版在 `desktop-mode\` 子目录。投屏端会按「exe 同目录 → 随包 `driver\huaweicv1pro\bin\win64` → `steamVRDriver\huaweiVR\bin\win64` → 华为助手注册表 Path」加载官方 `Hmd.dll` 做头动跟随，找不到才回退自研 HID 陀螺。
+
+本地构建投屏程序：
+
+```powershell
+# 自动发现 MinGW-w64：优先 $env:DM_CXX / $env:TOOLS_ROOT，其次 D:\Tools、F:\Tools、PATH
+.\desktop-mode\build.ps1
+```
 
 ## 目录结构
 

@@ -1,3 +1,8 @@
 # 本地 UI 测试产物（mono/Xvfb 截图与测试编译的 exe，非发布内容）
 截图/
 1/VrGlassLauncher.exe
+
+# 本地工作记忆与运行时日志（不进仓库）
+.workbuddy/
+desktop-mode/*.log
+steamVRDriver/*/bin/*/log/
