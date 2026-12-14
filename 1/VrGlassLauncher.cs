@@ -66,7 +66,7 @@ internal static class Program
     }
 }
 
-internal sealed class MainForm : Form
+internal sealed partial class MainForm : Form
 {
     // ---------------- 常量 ----------------
     const string GlassMonitorTag = "HWV0003";
@@ -149,8 +149,8 @@ internal sealed class MainForm : Form
     ListView lvDevices;
     ComboBox cboSteamVr, cboResMode;
     RadioButton rbMode3Dof, rbMode6Dof, rbModeCast;   // 三模块切换
-    GroupBox grpModePanel, grpCastPanel;
-    GroupBox _grpPeri;   // CF20 面板引用，用于按模式启用/禁用
+    GroupBox grpModePanel;
+    GroupBox _grpPeri;   // 3DoF CF20 面板引用，用于按模式切换显示/禁用
     GroupBox grpVrRef;   // SteamVR 面板引用，投屏模式置灰
     Label _lblModeDesc;
     static string _cf20Exe = "";
@@ -173,8 +173,9 @@ internal sealed class MainForm : Form
     public MainForm()
     {
         Text = "HUAWEI VR Glass 启动器 (三模式)";
-        ClientSize = new Size(880, 1016);
-        MinimumSize = new Size(896, 956);
+        // 加高以容纳三模式专属设置区（3DoF CF20 / 6DoF 手柄姿态 / 投屏设置，y=452..922）
+        ClientSize = new Size(880, 1236);
+        MinimumSize = new Size(896, 1176);
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Microsoft YaHei UI", 9F);
 
@@ -378,7 +379,7 @@ internal sealed class MainForm : Form
         // --- 选项 ---
         var grpOpt = new GroupBox();
         grpOpt.Text = "4. 显示选项";
-        grpOpt.SetBounds(12, 710, 856, 90);
+        grpOpt.SetBounds(12, 930, 856, 90);
         Controls.Add(grpOpt);
 
         chkSetDisplay = new CheckBox();
@@ -406,25 +407,25 @@ internal sealed class MainForm : Form
         btnConnect = new Button();
         btnConnect.Text = "连接 VR Glass";
         btnConnect.Font = new Font("Microsoft YaHei UI", 12F, FontStyle.Bold);
-        btnConnect.SetBounds(12, 812, 300, 48);
+        btnConnect.SetBounds(12, 1028, 300, 48);
         btnConnect.Click += delegate { Connect(); };
         Controls.Add(btnConnect);
 
         btnCheck = new Button();
         btnCheck.Text = "仅体检";
-        btnCheck.SetBounds(324, 812, 120, 48);
+        btnCheck.SetBounds(324, 1028, 120, 48);
         btnCheck.Click += delegate { RunCheck(); };
         Controls.Add(btnCheck);
 
         lblStatus = new Label();
         lblStatus.Text = "就绪";
-        lblStatus.SetBounds(460, 828, 408, 22);
+        lblStatus.SetBounds(460, 1044, 408, 22);
         Controls.Add(lblStatus);
 
         // --- 日志 ---
         var grpLog = new GroupBox();
         grpLog.Text = "日志";
-        grpLog.SetBounds(12, 868, 856, 138);
+        grpLog.SetBounds(12, 1084, 856, 138);
         grpLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(grpLog);
 
@@ -437,6 +438,9 @@ internal sealed class MainForm : Form
         txtLog.SetBounds(10, 20, 836, 110);
         txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         grpLog.Controls.Add(txtLog);
+
+        // 三模式专属设置面板（投屏设置 / 6DoF 手柄姿态）：在模式面板下方按模式互斥显示
+        BuildModeSettingsPanels();
 
         // 内置 CF20 控制器：日志进主日志，设备/链接回调封送到 UI 线程
         _ui = this;
@@ -494,6 +498,8 @@ internal sealed class MainForm : Form
     {
         ApplyModeUi();
         // 即时同步加载项：用户切换模块就是想让驱动组合跟着变，不必等到点「连接」。
+        // 6DoF 自定义目录：同步当前模式实际选用的 SteamVR 运行目录，确保改对 steamvr.vrsettings。
+        _activeVrRuntime = PickSteamVrForMode(CurrentMode(), cboSteamVr != null ? cboSteamVr.Text.Trim() : "");
         // SteamVR 运行中不能改 steamvr.vrsettings（会被写回覆盖），SetAddonsForMode 内部会跳过。
         if (ReadConfig().AutoManageAddons) SetAddonsForMode(CurrentMode(), chkStartCf20.Checked, Log);
         SaveConfig();
@@ -504,6 +510,9 @@ internal sealed class MainForm : Form
     {
         if (_lblModeDesc == null) return;
         int mode = CurrentMode();
+
+        // 显示独属于当前模式的设置窗口（投屏设置 / 6DoF 手柄姿态 / 3DoF CF20 手柄）
+        UpdateModePanels(mode);
         if (mode == MODE_6DOF)
         {
             _lblModeDesc.Text = "6DoF：华为官方 huaweiVR 驱动（SLAM 空间定位，头显双摄 + 原生左右手柄）；CF20 面板不参与。";
@@ -548,6 +557,10 @@ internal sealed class MainForm : Form
             StandingHeight = 1.70;
         }
         public string SteamVr { get; set; }
+        // 6DoF 自定义 SteamVR 目录：逆向 huaweiVR 驱动可能需要与 3DoF 不同的 SteamVR 版本。
+        // UseCustomVr6Dof=true 时，6DoF 连接改用 SteamVr6Dof 指定的目录（驱动登记 + 启动都走它）。
+        public string SteamVr6Dof { get; set; }
+        public bool UseCustomVr6Dof { get; set; }
         public string Nolo { get; set; }
         public string Cf20 { get; set; }
         public bool StartCf20 { get; set; }
@@ -624,6 +637,8 @@ internal sealed class MainForm : Form
         _cf20Exe = (!string.IsNullOrEmpty(c.Cf20) && File.Exists(c.Cf20)) ? c.Cf20 : DetectCf20();
 
         FillSteamVrCombo(c.SteamVr);
+        FillSteamVr6DofCombo(c.SteamVr6Dof);
+        chkUseCustomVr6Dof.Checked = c.UseCustomVr6Dof;
         chkStartCf20.Checked = c.StartCf20;
         chkCf20Dual.Checked = c.Cf20Dual;
         chkStartSteamVr.Checked = c.StartSteamVr;
@@ -641,6 +656,8 @@ internal sealed class MainForm : Form
         {
             var c = new Config();
             c.SteamVr = cboSteamVr.Text.Trim();
+            c.SteamVr6Dof = cboSteamVr6Dof != null ? cboSteamVr6Dof.Text.Trim() : "";
+            c.UseCustomVr6Dof = chkUseCustomVr6Dof != null && chkUseCustomVr6Dof.Checked;
             c.Nolo = NoloRoot;
             c.Cf20 = _cf20Exe;
             c.StartCf20 = chkStartCf20.Checked;
@@ -755,10 +772,11 @@ internal sealed class MainForm : Form
         if (_busy) return;
         if (_glassDevice == null) { MessageBox.Show("未检测到 VR Glass，请检查线缆后刷新设备。", Text); return; }
 
-        string vr = cboSteamVr.Text.Trim();
+        int mode = CurrentMode();
+        // 6DoF 可指定独立 SteamVR 目录（逆向 huaweiVR 驱动常需特定版本），其余模式用通用目录
+        string vr = PickSteamVrForMode(mode, cboSteamVr.Text.Trim());
         string cf = _cf20Exe;
         if (cf.Length == 0) cf = DetectCf20();
-        int mode = CurrentMode();
         bool doCf = chkStartCf20.Checked;
         bool doVr = chkStartSteamVr.Checked;
         bool doDisp = chkSetDisplay.Checked;
@@ -791,15 +809,20 @@ internal sealed class MainForm : Form
             var c = ReadConfig();
             NoloRoot = ValidNolo(c.Nolo) ? c.Nolo.TrimEnd('\\') : DetectNoloRoot();
 
-            string vr = (!string.IsNullOrEmpty(c.SteamVr) && Directory.Exists(c.SteamVr)) ? c.SteamVr.TrimEnd('\\') : "";
+            int mode = c.Mode;
+            // 6DoF 用其独立 SteamVR 目录（若启用自定义），否则用通用目录
+            bool use6 = c.UseCustomVr6Dof && mode == MODE_6DOF &&
+                        !string.IsNullOrEmpty(c.SteamVr6Dof) && Directory.Exists(c.SteamVr6Dof);
+            string vrSel = use6 ? c.SteamVr6Dof : c.SteamVr;
+            string vr = (!string.IsNullOrEmpty(vrSel) && Directory.Exists(vrSel)) ? vrSel.TrimEnd('\\') : "";
             if (vr.Length == 0)
             {
                 var rts = FindSteamVrRuntimes();
                 if (rts.Count > 0) vr = rts[0];
             }
+            if (use6) log("SteamVR(6DoF 自定义): " + vr);
             string cf = (!string.IsNullOrEmpty(c.Cf20) && File.Exists(c.Cf20)) ? c.Cf20 : DetectCf20();
 
-            int mode = c.Mode;
             log("=== 命令行【" + ModeName(mode) + "】模式 ===");
             log("管理员权限: " + (IsAdmin() ? "是" : "否"));
             log("SteamVR: " + (vr.Length > 0 ? vr : "(未找到，回落到 steam://)"));
@@ -842,6 +865,8 @@ internal sealed class MainForm : Form
         int err = 0;
         try
         {
+            // 让 vrpathreg / steamvr.vrsettings 定位跟随本次选用的 SteamVR 目录（6DoF 自定义目录生效关键）
+            _activeVrRuntime = vr != null ? vr.TrimEnd('\\') : "";
             string glass = null, glassName = null;
             foreach (var d in GetDisplays())
             {
@@ -2067,8 +2092,19 @@ internal sealed class MainForm : Form
         return null;
     }
 
+    // 当前模式实际选用的 SteamVR 目录（GUI 选模式 / 连接流程都会更新）。
+    // 6DoF 自定义目录会改变 vrpathreg 与 steamvr.vrsettings 的定位，必须让加载项管理跟随它。
+    static string _activeVrRuntime = "";
+
     static string FindSteamVrSettings()
     {
+        // 优先：当前选用的 SteamVR 运行目录下自带的 config\steamvr.vrsettings
+        // （绿色版 / 自定义目录的 SteamVR 常把配置放在自己目录下）
+        if (!string.IsNullOrEmpty(_activeVrRuntime))
+        {
+            string p = Path.Combine(_activeVrRuntime, @"config\steamvr.vrsettings");
+            if (File.Exists(p)) return p;
+        }
         foreach (string cfgDir in ReadPathArray("config"))
         {
             if (string.IsNullOrEmpty(cfgDir)) continue;

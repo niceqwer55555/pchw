@@ -1,0 +1,135 @@
+name: 压缩上传当前源代码
+
+# =============================================================================
+# 把当前仓库源代码压缩打包并上传（参考 HwVRGlassLite 的源码分发方式）。
+#
+# 触发：
+#   - 手动 workflow_dispatch：可指定 Release tag / 是否同时发布到 Release
+#   - push src-* 标签：自动以该 tag 发布
+#
+# 产物：
+#   - 每次运行都上传为 Actions Artifact（在 Run 页面可下载，保留 90 天）
+#   - 手动填了 tag 或 push src-* 标签时，同时作为 Release 附件发布
+#
+# 打包内容：全部源码 + 配置 + 工作流 + 文档，排除 .git 目录、编译/下载产物
+#           （*.exe *.dll *.zip *.7z *.001 等）以减小体积；保留 exe 可运行的
+#           正式包请用「编译并发布 VrGlassLite 启动器 + 双手柄驱动」工作流。
+# 安全：仅用内置 GITHUB_TOKEN。
+# =============================================================================
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag（留空则仅上传 Artifact，不建 Release）'
+        required: false
+        default: ''
+      release_name:
+        description: 'Release 标题（留空则用默认标题）'
+        required: false
+        default: ''
+  push:
+    tags:
+      - 'src-*'
+
+permissions:
+  contents: write
+
+jobs:
+  pack-source:
+    name: 压缩并上传源代码
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码（含子模块，保留完整源码）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 生成源码压缩包
+        id: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "当前提交: $(git rev-parse --short HEAD)"
+          echo "当前分支/标签: ${GITHUB_REF_NAME}"
+
+          # tag：push src-* 用推送进来的 tag；手动触发用输入或回退到 short sha
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "${{ inputs.release_tag }}" ]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            TAG="source-$(git rev-parse --short HEAD)"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          ARCHIVE="pchw-source-${TAG}"
+          mkdir -p "$ARCHIVE"
+
+          # 逐项复制源码，排除 .git 与编译/下载产物，保留目录结构
+          rsync -a \
+            --exclude='.git' \
+            --exclude='.github/workflows/*.zip' \
+            --exclude='*.exe' --exclude='*.dll' \
+            --exclude='*.zip' --exclude='*.7z' --exclude='*.001' \
+            --exclude='*.pdb' --exclude='*.obj' --exclude='*.o' \
+            --exclude='__pycache__' --exclude='*.pyc' \
+            --exclude='.pytest_cache' --exclude='node_modules' \
+            ./ "$ARCHIVE/"
+
+          ZIP="${ARCHIVE}.zip"
+          zip -r -q -9 "$ZIP" "$ARCHIVE"
+          echo "zip=${ZIP}" >> "$GITHUB_OUTPUT"
+          ls -lh "$ZIP"
+
+          # 生成校验和，便于下载方校验完整性
+          sha256sum "$ZIP" > "${ZIP}.sha256"
+          cat "${ZIP}.sha256"
+          echo "shafile=${ZIP}.sha256" >> "$GITHUB_OUTPUT"
+
+      - name: 上传为 Actions Artifact（总是执行）
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pack.outputs.zip }}
+          path: |
+            ${{ steps.pack.outputs.zip }}
+            ${{ steps.pack.outputs.shafile }}
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: 确定 Release 信息
+        id: rel
+        shell: bash
+        run: |
+          # 仅当：push src-* 标签，或手动填写了 release_tag 时发布 Release
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] || [ -n "${{ inputs.release_tag }}" ]; then
+            echo "publish=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=no" >> "$GITHUB_OUTPUT"
+          fi
+          NAME="${{ inputs.release_name }}"
+          if [ -z "$NAME" ]; then
+            NAME="VrGlassLite 源代码 $(date -u +%Y%m%d-%H%M%S)"
+          fi
+          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: 发布到 Release（可选）
+        if: steps.rel.outputs.publish == 'yes'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.pack.outputs.tag }}
+          name: ${{ steps.rel.outputs.name }}
+          body: |
+            ## VrGlassLite 三模式启动器 · 源代码打包
+
+            由工作流「压缩上传当前源代码」自动打包，包含当前完整源码（已排除 .git 与二进制产物）。
+            下载 `${{ steps.pack.outputs.zip }}` 后用同目录的 `.sha256` 校验完整性。
+
+            - 提交：`${{ github.sha }}`
+            - 分支/标签：`${{ github.ref_name }}`
+
+            > 需要可直接运行的程序包，请用「编译并发布 VrGlassLite 启动器 + 双手柄驱动」工作流的 Release 产物。
+          files: |
+            ${{ steps.pack.outputs.zip }}
+            ${{ steps.pack.outputs.shafile }}
+          fail_on_unmatched_files: true

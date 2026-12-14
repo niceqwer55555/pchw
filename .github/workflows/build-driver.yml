@@ -138,6 +138,8 @@ jobs:
           $outMain = Join-Path $srcRoot "VrGlassLauncher.exe"
           $outOne = Join-Path $srcRoot "VrGlassOneClick.exe"
           $srcMain = Join-Path $src "VrGlassLauncher.cs"
+          $srcPanels = Join-Path $src "VrGlassLauncher.ModePanels.cs"   # 三模式专属设置面板（投屏/6DoF手柄+自定义SteamVR）
+          if (-not (Test-Path $srcPanels)) { throw "缺少模式面板源码: $srcPanels" }
           $srcOne = Join-Path $src "VrGlassOneClick.cs"
           # 内置 CF20 控制器源码（CF20_WINRT 打开 WinRT 蓝牙层）
           $cf20Sources = @(
@@ -147,8 +149,8 @@ jobs:
             (Join-Path $src "Cf20Controller.cs")
           )
 
-          # 主启动器（WinForms GUI，32 位），含内置 CF20 蓝牙配对
-          & $csc /nologo /target:winexe /platform:x86 /optimize+ /define:CF20_WINRT /out:$outMain @refs $srcMain @cf20Sources
+          # 主启动器（WinForms GUI，32 位），含内置 CF20 蓝牙配对 + 三模式专属设置面板
+          & $csc /nologo /target:winexe /platform:x86 /optimize+ /define:CF20_WINRT /out:$outMain @refs $srcMain $srcPanels @cf20Sources
           if ($LASTEXITCODE -ne 0) { throw "VrGlassLauncher 编译失败 (exit $LASTEXITCODE)" }
 
           # 命令行一键启动器（控制台，32 位）——保持原样，不含 CF20 蓝牙
@@ -221,6 +223,9 @@ jobs:
           $dmIni = Join-Path $repoRoot "desktop-mode\desktop_mode.ini"
           if (Test-Path $dmIni) { Copy-Item $dmIni (Join-Path $stage "desktop_mode.ini") }
           Copy-Item (Join-Path $repoRoot "desktop-mode\使用说明.md") (Join-Path $stage "投屏模式-使用说明.md")
+          # 4a) 6DoF 手柄姿态微调配置模板（首次应用时自动备份渲染模型到 pose_baseline\）
+          $poseIni = Join-Path $repoRoot "pose.ini"
+          if (Test-Path $poseIni) { Copy-Item $poseIni (Join-Path $stage "pose.ini") }
           # 5) 整合说明文档
           Copy-Item (Join-Path $repoRoot "README-双手柄整合说明.md") (Join-Path $stage "README-双手柄整合说明.md")
 
@@ -246,8 +251,15 @@ jobs:
           HwVRDesktop.exe           投屏程序（桌面镜像直出，随包编译）
           desktop_mode.ini          投屏配置（默认开启头动跟随）
           投屏模式-使用说明.md        投屏热键与配置说明
+          pose.ini                  6DoF 手柄姿态偏移模板（左右手旋转/平移）
           ViGEmClient.dll            Xbox 模式所需的虚拟手柄客户端库
           README-双手柄整合说明.md     完整使用与构建文档
+
+          ── 模式专属设置窗口（切换模式时自动只显示该模式的设置区）──
+          [3DoF] CF20 手柄配对面板：扫描/选手别/连接/模拟模式/回正/双手柄
+          [6DoF] 手柄姿态微调（左右手旋转/平移，写 pose.ini + 基准重算渲染模型 JSON）
+                 + 可勾选「6DoF 使用自定义 SteamVR 目录」，为逆向 huaweiVR 驱动指定特定版本 SteamVR
+          [投屏] 投屏设置：投影屏幕多选管理、距离/大小/曲面/透明度/亮度、背景(含双目透视)、3D、跟随
 
           ── 使用方法 ──
           0. 命令行一键启动（可选）：VrGlassOneClick.exe --mode 3dof|6dof|cast （--help 查看全部选项）

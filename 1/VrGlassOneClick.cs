@@ -35,6 +35,8 @@ internal static class Program
     static bool _admin;
     static int _errors;
     static string _glassDevice;
+    // --steamvr-dir 指定的 SteamVR 目录（6DoF 自定义版本用）；为空则自动探测
+    static string _steamVrDir = "";
 
     // 启动器/驱动所在目录（随包分发时 driver\ 在 exe 同目录）
     static string ExeDir
@@ -95,6 +97,10 @@ internal static class Program
         Console.OutputEncoding = Encoding.UTF8;
         var opt = new Options(argv);
         if (opt.Help) { PrintUsage(); return 0; }
+
+        // 6DoF 自定义 SteamVR 目录：仅该选项生效时用于驱动登记 / 加载项 / 启动
+        _steamVrDir = string.IsNullOrEmpty(opt.SteamVrDir) ? "" : opt.SteamVrDir.TrimEnd('\\');
+        if (_steamVrDir.Length > 0) Console.WriteLine("SteamVR 目录(自定义): " + _steamVrDir);
 
         _admin = IsAdmin();
         Console.WriteLine("=== HUAWEI VR Glass 一键启动（" + ModeName(opt.Mode) + " 模式）===");
@@ -416,6 +422,14 @@ internal static class Program
 
     static string FindVrPathReg()
     {
+        // 0) 命令行 --steamvr-dir 指定目录优先（6DoF 自定义 SteamVR）
+        if (!string.IsNullOrEmpty(_steamVrDir))
+        {
+            string exe = Path.Combine(_steamVrDir, @"bin\win32\vrpathreg.exe");
+            if (File.Exists(exe)) return exe;
+            exe = Path.Combine(_steamVrDir, @"bin\win64\vrpathreg.exe");
+            if (File.Exists(exe)) return exe;
+        }
         // 1) openvrpaths.vrpath 里的 runtime[0]
         string cfg = FindOpenVrPaths();
         if (cfg != null)
@@ -518,6 +532,12 @@ internal static class Program
 
     static string FindSteamVrSettings()
     {
+        // 自定义目录下自带的 config\steamvr.vrsettings 优先
+        if (!string.IsNullOrEmpty(_steamVrDir))
+        {
+            string p0 = Path.Combine(_steamVrDir, @"config\steamvr.vrsettings");
+            if (File.Exists(p0)) return p0;
+        }
         foreach (string dir in ReadPathArray("config"))
         {
             if (string.IsNullOrEmpty(dir)) continue;
@@ -597,9 +617,31 @@ internal static class Program
             Console.WriteLine("    vrserver 已在运行，不重复启动。");
             return;
         }
+        // 优先从指定目录（6DoF 自定义）直接启动 vrmonitor
+        if (!string.IsNullOrEmpty(_steamVrDir))
+        {
+            string[] cands = { @"bin\win64\vrmonitor.exe", @"bin\win64\vrstartup.exe",
+                               @"bin\win32\vrmonitor.exe" };
+            foreach (string rel in cands)
+            {
+                string exe = Path.Combine(_steamVrDir, rel);
+                if (!File.Exists(exe)) continue;
+                try
+                {
+                    Process.Start(new ProcessStartInfo(exe)
+                    {
+                        WorkingDirectory = Path.GetDirectoryName(exe),
+                        UseShellExecute = true
+                    });
+                    Console.WriteLine("    已启动 " + exe);
+                    return;
+                }
+                catch (Exception e) { Console.WriteLine("    启动 " + exe + " 失败: " + e.Message); }
+            }
+        }
         try
         {
-            // 与 NOLO 一致：走 steam:// 协议，交给 Steam 拉起 vrmonitor
+            // 回落：走 steam:// 协议，交给 Steam 拉起 vrmonitor
             Process.Start(new ProcessStartInfo("steam://rungameid/250820") { UseShellExecute = true });
             Console.WriteLine("    已请求启动 SteamVR（steam://rungameid/250820）。");
         }
@@ -650,6 +692,7 @@ internal static class Program
   --move             额外把 VR Glass 显示器移到 0,-1600
   --no-nolo          不启动 NOLO_HOME.exe（仅 3DoF 相关）
   --no-steamvr       不启动 SteamVR
+  --steamvr-dir DIR  指定 SteamVR 目录（6DoF 自定义版本用；含 bin\win64\vrmonitor.exe）
   --unregister       从 SteamVR 移除当前模式的驱动登记
   --no-pause         结束不等待按键
   -h, --help         显示本帮助
@@ -659,6 +702,7 @@ internal static class Program
     sealed class Options
     {
         public bool Check, DryRun, NoDisplay, Move, NoNolo, NoSteamVr, Unregister, NoPause, Help, NoElevate;
+        public string SteamVrDir = "";
         public int Mode = MODE_3DOF;
         public Options(string[] a)
         {
@@ -673,6 +717,9 @@ internal static class Program
                     case "--move": Move = true; break;
                     case "--no-nolo": NoNolo = true; break;
                     case "--no-steamvr": NoSteamVr = true; break;
+                    case "--steamvr-dir":
+                        if (i + 1 < a.Length) SteamVrDir = a[++i];
+                        break;
                     case "--unregister": Unregister = true; break;
                     case "--no-pause": NoPause = true; break;
                     case "--elevated": NoElevate = true; break;

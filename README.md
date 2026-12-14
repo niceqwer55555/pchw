@@ -16,11 +16,25 @@
 - 退出启动器时对称禁用全部加载项，避免常驻占用；配置项 `AutoManageAddons` 可关闭自动管理。
 - 命令行版 `VrGlassOneClick.exe` 同样支持 `--mode 3dof|6dof|cast`：按模块登记驱动、切换加载项、启动投屏（`--help` 查看全部选项）。
 
+## 模式专属设置窗口（切换模式即切换设置区）
+
+启动器顶部单选切换模块时，**只显示独属于当前模式的设置窗口**，避免无关选项干扰：
+
+| 模式 | 专属设置窗口 |
+| --- | --- |
+| **3DoF** | CF20 手柄面板：蓝牙扫描 / 映射左右手 / 连接 / 模拟模式 / 回正 / 双手柄 |
+| **6DoF** | ① 手柄姿态微调：左右手各一套旋转（±45°）+ 平移（±150mm），写入 `pose.ini`，以 `pose_baseline\` 基准重算渲染模型 JSON（参考 HwVRGlassLite 的 `pose.h`），可勾选应用后自动重启 SteamVR；② **自定义 SteamVR 目录**：逆向 huaweiVR 驱动常需特定版本 SteamVR，勾选后可单独指定（驱动登记、`steamvr.vrsettings` 加载项、启动均走该目录） |
+| **投屏** | 投屏设置：投影屏幕多屏管理（自动过滤眼镜屏）、距离 / 大小 / 曲面 / 透明度 / 背景亮度、背景模式（含双目摄像头透视）、3D 模式、跟随头动；写入 `desktop_mode.ini`，投屏程序 0.6s 内热重载（参考 HwVRGlassLite 的 `deskpanel.h`） |
+
+- 6DoF 自定义 SteamVR 在配置文件里对应 `SteamVr6Dof` 与 `UseCustomVr6Dof` 字段；命令行版用 `--steamvr-dir DIR` 指定。
+- 手柄姿态首次应用时，会把出厂渲染模型自动备份到 `pose_baseline\`，之后每次都从基准重算，不会越调越飘。
+
 ## 目录结构
 
 | 路径 | 说明 |
 |------|------|
-| `VrGlassLauncher.exe` / `1/` | C# 图形启动器（三模式切换 + 双手柄 + 内置 CF20 蓝牙配对，源码在 `1/`） |
+| `VrGlassLauncher.exe` / `1/` | C# 图形启动器（三模式切换 + 双手柄 + 内置 CF20 蓝牙配对，源码在 `1/`）；`VrGlassLauncher.ModePanels.cs` 为三模式专属设置面板（投屏设置 / 6DoF 手柄姿态 + 自定义 SteamVR） |
+| `pose.ini` | 6DoF 手柄姿态偏移模板（左右手旋转/平移），首次应用时自动备份渲染模型到 `pose_baseline\` |
 | `cf20-controller/` | CF20-Controller 源码（协议/输出/BLE/原生驱动均改造支持双手柄） |
 | `CF20-Controller-v0.1.2-windows-x64/` | 原版预编译程序包 |
 | `driver/huaweicv1pro/` | 3DoF 头显驱动（NOLO huaweicv1pro，免装 NOLO） |
@@ -39,6 +53,10 @@
 4. 打包 `driver/huaweicv1pro`、`driver/huaweiVR`、投屏程序与配置，打成 `VrGlassLite-<tag>.zip` 并发布 Release。
 
 下载 Release 里的 zip 解压即可使用，无需另装 CF20-Controller。
+
+另有两个独立工作流：
+- **「压缩上传当前源代码」**（`.github/workflows/upload-source.yml`）：手动运行或推 `src-*` tag，把当前源码压缩成 `pchw-source-<tag>.zip`（排除 `.git` 与二进制产物），上传为 Actions Artifact（保留 90 天），并可附加到同名 Release；附带 `.sha256` 校验文件。
+- **「Download & Package SteamVR」**：下载并分卷发布多架构 SteamVR 离线包。
 
 ## 手柄模式（3DoF）
 
