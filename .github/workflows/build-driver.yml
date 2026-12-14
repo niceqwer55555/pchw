@@ -136,9 +136,9 @@ jobs:
           # 1) 新编译的启动器（32 位 .NET Framework）
           Copy-Item (Join-Path $repoRoot "VrGlassLauncher.exe") (Join-Path $stage "VrGlassLauncher.exe")
           Copy-Item (Join-Path $repoRoot "VrGlassOneClick.exe") (Join-Path $stage "VrGlassOneClick.exe")
-          # 2) 配置文件（1/ 下）
-          Copy-Item "1/VrGlassLauncher.config.json" (Join-Path $stage "VrGlassLauncher.config.json")
-          Copy-Item "1/trackConfig.json" (Join-Path $stage "trackConfig.json")
+          # 2) 配置文件（仓库根 1/ 下；本步骤 working-directory 是 cf20-controller，需用绝对路径）
+          Copy-Item (Join-Path $repoRoot "1/VrGlassLauncher.config.json") (Join-Path $stage "VrGlassLauncher.config.json")
+          Copy-Item (Join-Path $repoRoot "1/trackConfig.json") (Join-Path $stage "trackConfig.json")
           # 3) 双手柄驱动 DLL + manifest
           Copy-Item "driver/cf20vive/bin/win64/driver_cf20vive.dll" (Join-Path $stage "driver_cf20vive.dll")
           Copy-Item "driver/cf20vive/driver.vrdrivermanifest" (Join-Path $stage "driver.vrdrivermanifest")
