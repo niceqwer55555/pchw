@@ -73,6 +73,37 @@ internal sealed class MainForm : Form
     const int TargetWidth = 3200;
     const int TargetHeight = 1600;
     const int TargetHz = 90;
+
+    // 运行模式（三模块，可随意切换；SteamVR 加载项随模式切换）：
+    //   0 = 3DoF：NOLO huaweicv1pro 头显 + CF20 手柄 + SteamVR
+    //   1 = 6DoF：华为官方 huaweiVR 头显 + 华为原生光学手柄 + SteamVR（CF20 不参与）
+    //   2 = 投屏：HwVRDesktop 桌面镜像直出眼镜屏，不启动 SteamVR、禁用全部驱动
+    const int MODE_3DOF = 0, MODE_6DOF = 1, MODE_CAST = 2;
+
+    // 华为官方 6DoF 驱动目录（随包分发 driver\huaweiVR，含头显 + 原生左右手柄的 SLAM 驱动）
+    static string HuaweiVrDriverDir
+    {
+        get
+        {
+            string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
+            if (string.IsNullOrEmpty(exeDir)) return "";
+            string p = Path.Combine(exeDir, @"driver\huaweiVR");
+            return Directory.Exists(p) ? p : "";
+        }
+    }
+
+    // 投屏程序（CI 用 MinGW-w64 编译 HwVRDesktop.exe，随包分发在 exe 同目录）
+    static string CastExe
+    {
+        get
+        {
+            string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
+            if (string.IsNullOrEmpty(exeDir)) return "";
+            string p = Path.Combine(exeDir, "HwVRDesktop.exe");
+            return File.Exists(p) ? p : "";
+        }
+    }
+
     // 眼镜屏位置：主屏右侧。原先放在主屏正上方（0,-1600）时，鼠标往上一移就落进 VR 全屏区域，
     // 那里显示的是合成器画面、不画 Windows 光标，表现就是“鼠标/触摸板都失灵”。
     static int TargetX
@@ -117,6 +148,11 @@ internal sealed class MainForm : Form
     // ---------------- 控件 ----------------
     ListView lvDevices;
     ComboBox cboSteamVr, cboResMode;
+    RadioButton rbMode3Dof, rbMode6Dof, rbModeCast;   // 三模块切换
+    GroupBox grpModePanel, grpCastPanel;
+    GroupBox _grpPeri;   // CF20 面板引用，用于按模式启用/禁用
+    GroupBox grpVrRef;   // SteamVR 面板引用，投屏模式置灰
+    Label _lblModeDesc;
     static string _cf20Exe = "";
     CheckBox chkStartCf20, chkCf20Dual, chkStartSteamVr, chkAutoAddons, chkSetDisplay, chkMove;
     Button btnConnect, btnCheck, btnRefresh, btnBrowseVr, btnCf20Now;
@@ -136,22 +172,52 @@ internal sealed class MainForm : Form
     // ================= 初始化 =================
     public MainForm()
     {
-        Text = "HUAWEI VR Glass 启动器 (NOLO 方案)";
-        ClientSize = new Size(880, 940);
-        MinimumSize = new Size(896, 880);
+        Text = "HUAWEI VR Glass 启动器 (三模式)";
+        ClientSize = new Size(880, 1016);
+        MinimumSize = new Size(896, 956);
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Microsoft YaHei UI", 9F);
 
         var lblTitle = new Label();
-        lblTitle.Text = "HUAWEI VR Glass 启动器  ·  NOLO 有线方案";
+        lblTitle.Text = "HUAWEI VR Glass 启动器  ·  3DoF / 6DoF / 投屏 三模式";
         lblTitle.Font = new Font("Microsoft YaHei UI", 12F, FontStyle.Bold);
         lblTitle.SetBounds(12, 10, 856, 26);
         Controls.Add(lblTitle);
 
+        // --- 运行模式（三模块） ---
+        grpModePanel = new GroupBox();
+        grpModePanel.Text = "0. 运行模式（三模块切换，SteamVR 加载项随模式自动切换）";
+        grpModePanel.SetBounds(12, 40, 856, 72);
+        Controls.Add(grpModePanel);
+
+        rbMode3Dof = new RadioButton();
+        rbMode3Dof.Text = "3DoF · NOLO 头显 + CF20 手柄";
+        rbMode3Dof.Checked = true;
+        rbMode3Dof.SetBounds(20, 24, 250, 22);
+        rbMode3Dof.CheckedChanged += delegate { if (rbMode3Dof.Checked) OnModeChanged(); };
+        grpModePanel.Controls.Add(rbMode3Dof);
+
+        rbMode6Dof = new RadioButton();
+        rbMode6Dof.Text = "6DoF · 华为官方驱动 + 原生手柄";
+        rbMode6Dof.SetBounds(286, 24, 260, 22);
+        rbMode6Dof.CheckedChanged += delegate { if (rbMode6Dof.Checked) OnModeChanged(); };
+        grpModePanel.Controls.Add(rbMode6Dof);
+
+        rbModeCast = new RadioButton();
+        rbModeCast.Text = "投屏 · 桌面镜像直出眼镜屏";
+        rbModeCast.SetBounds(560, 24, 250, 22);
+        rbModeCast.CheckedChanged += delegate { if (rbModeCast.Checked) OnModeChanged(); };
+        grpModePanel.Controls.Add(rbModeCast);
+
+        _lblModeDesc = new Label();
+        _lblModeDesc.ForeColor = Color.DimGray;
+        _lblModeDesc.SetBounds(20, 48, 820, 18);
+        grpModePanel.Controls.Add(_lblModeDesc);
+
         // --- 设备 ---
         var grpDev = new GroupBox();
         grpDev.Text = "1. 选择设备";
-        grpDev.SetBounds(12, 40, 856, 214);
+        grpDev.SetBounds(12, 118, 856, 214);
         Controls.Add(grpDev);
 
         lvDevices = new ListView();
@@ -173,9 +239,10 @@ internal sealed class MainForm : Form
 
         // --- SteamVR ---
         var grpVr = new GroupBox();
-        grpVr.Text = "2. 自定义 SteamVR";
-        grpVr.SetBounds(12, 262, 856, 104);
+        grpVr.Text = "2. SteamVR / 加载项";
+        grpVr.SetBounds(12, 340, 856, 104);
         Controls.Add(grpVr);
+        grpVrRef = grpVr;
 
         var lblVr = new Label();
         lblVr.Text = "SteamVR 目录:";
@@ -213,9 +280,10 @@ internal sealed class MainForm : Form
 
         // --- CF20 控制器（纯 C# 蓝牙，配对面板内嵌，已脱离 Python 工具） ---
         var grpPeri = new GroupBox();
-        grpPeri.Text = "3. CF20 手柄（内置蓝牙配对，无需外部工具）";
-        grpPeri.SetBounds(12, 374, 856, 250);
+        grpPeri.Text = "3. CF20 手柄（内置蓝牙配对，无需外部工具；6DoF 模式一律使用华为原生手柄，本组不参与）";
+        grpPeri.SetBounds(12, 452, 856, 250);
         Controls.Add(grpPeri);
+        _grpPeri = grpPeri;
 
         chkStartCf20 = new CheckBox();
         chkStartCf20.Text = "连接时自动连接已配对的 CF20 手柄";
@@ -310,7 +378,7 @@ internal sealed class MainForm : Form
         // --- 选项 ---
         var grpOpt = new GroupBox();
         grpOpt.Text = "4. 显示选项";
-        grpOpt.SetBounds(12, 632, 856, 90);
+        grpOpt.SetBounds(12, 710, 856, 90);
         Controls.Add(grpOpt);
 
         chkSetDisplay = new CheckBox();
@@ -338,25 +406,25 @@ internal sealed class MainForm : Form
         btnConnect = new Button();
         btnConnect.Text = "连接 VR Glass";
         btnConnect.Font = new Font("Microsoft YaHei UI", 12F, FontStyle.Bold);
-        btnConnect.SetBounds(12, 734, 300, 48);
+        btnConnect.SetBounds(12, 812, 300, 48);
         btnConnect.Click += delegate { Connect(); };
         Controls.Add(btnConnect);
 
         btnCheck = new Button();
         btnCheck.Text = "仅体检";
-        btnCheck.SetBounds(324, 734, 120, 48);
+        btnCheck.SetBounds(324, 812, 120, 48);
         btnCheck.Click += delegate { RunCheck(); };
         Controls.Add(btnCheck);
 
         lblStatus = new Label();
         lblStatus.Text = "就绪";
-        lblStatus.SetBounds(460, 750, 408, 22);
+        lblStatus.SetBounds(460, 828, 408, 22);
         Controls.Add(lblStatus);
 
         // --- 日志 ---
         var grpLog = new GroupBox();
         grpLog.Text = "日志";
-        grpLog.SetBounds(12, 790, 856, 138);
+        grpLog.SetBounds(12, 868, 856, 138);
         grpLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(grpLog);
 
@@ -405,6 +473,68 @@ internal sealed class MainForm : Form
         };
     }
 
+    // ================= 三模式切换 =================
+    int CurrentMode()
+    {
+        if (rbMode6Dof != null && rbMode6Dof.Checked) return MODE_6DOF;
+        if (rbModeCast != null && rbModeCast.Checked) return MODE_CAST;
+        return MODE_3DOF;
+    }
+
+    void SetModeRadio(int mode)
+    {
+        if (rbMode3Dof == null) return;
+        if (mode == MODE_6DOF) rbMode6Dof.Checked = true;
+        else if (mode == MODE_CAST) rbModeCast.Checked = true;
+        else rbMode3Dof.Checked = true;
+    }
+
+    // 模式变更后：更新说明文案 / 控件可用性；SteamVR 加载项随模式即时切换（未运行时）。
+    void OnModeChanged()
+    {
+        ApplyModeUi();
+        // 即时同步加载项：用户切换模块就是想让驱动组合跟着变，不必等到点「连接」。
+        // SteamVR 运行中不能改 steamvr.vrsettings（会被写回覆盖），SetAddonsForMode 内部会跳过。
+        if (ReadConfig().AutoManageAddons) SetAddonsForMode(CurrentMode(), chkStartCf20.Checked, Log);
+        SaveConfig();
+    }
+
+    // 按当前模式调整界面提示与相关控件状态
+    void ApplyModeUi()
+    {
+        if (_lblModeDesc == null) return;
+        int mode = CurrentMode();
+        if (mode == MODE_6DOF)
+        {
+            _lblModeDesc.Text = "6DoF：华为官方 huaweiVR 驱动（SLAM 空间定位，头显双摄 + 原生左右手柄）；CF20 面板不参与。";
+            btnConnect.Text = "启动 6DoF VR";
+        }
+        else if (mode == MODE_CAST)
+        {
+            _lblModeDesc.Text = "投屏：HwVRDesktop 桌面镜像直出眼镜屏，不启动 SteamVR、禁用全部 VR 驱动；Ctrl+Alt+Home 回中，Ctrl+Alt+Q 退出。";
+            btnConnect.Text = "启动投屏";
+        }
+        else
+        {
+            _lblModeDesc.Text = "3DoF：NOLO huaweicv1pro 头显 + CF20 手柄（内置蓝牙配对）；HUAWEI VR Glass 作为扩展显示器直出。";
+            btnConnect.Text = "连接 VR Glass";
+        }
+        // 只有 3DoF 模式用 CF20；其它模式把该面板置灰，避免误操作
+        bool cfActive = (mode == MODE_3DOF);
+        if (_grpPeri != null)
+        {
+            _grpPeri.Enabled = cfActive;
+            foreach (Control c in _grpPeri.Controls) c.Enabled = cfActive;
+        }
+        if (grpVrRef != null)
+        {
+            // 投屏模式不启动 SteamVR，把 SteamVR 组也置灰
+            bool vrActive = (mode != MODE_CAST);
+            grpVrRef.Enabled = vrActive;
+            foreach (Control c in grpVrRef.Controls) c.Enabled = vrActive;
+        }
+    }
+
     // ================= 配置 =================
     sealed class Config
     {
@@ -432,6 +562,8 @@ internal sealed class MainForm : Form
         public bool MoveDisplay { get; set; }
         // 分辨率策略：0=自适应(自动挑最优)、1=强制 3200x1600@90、2=强制 1920x1080@60
         public int ResMode { get; set; }
+        // 运行模式（三模块）：0=3DoF(NOLO头显+CF20) 1=6DoF(华为官方驱动+原生手柄) 2=投屏(桌面镜像)
+        public int Mode { get; set; }
         // 站立视线高度（米）：驱动上报的原始原点大致在头显处，地板要放到原点下方这个距离
         public double StandingHeight { get; set; }
     }
@@ -499,6 +631,8 @@ internal sealed class MainForm : Form
         chkSetDisplay.Checked = c.SetDisplay;
         chkMove.Checked = c.MoveDisplay;
         cboResMode.SelectedIndex = (c.ResMode >= 0 && c.ResMode < cboResMode.Items.Count) ? c.ResMode : 0;
+        SetModeRadio(c.Mode);
+        ApplyModeUi();
     }
 
     void SaveConfig()
@@ -516,6 +650,7 @@ internal sealed class MainForm : Form
             c.SetDisplay = chkSetDisplay.Checked;
             c.MoveDisplay = chkMove.Checked;
             c.ResMode = cboResMode.SelectedIndex >= 0 ? cboResMode.SelectedIndex : 0;
+            c.Mode = CurrentMode();
 
             var ser = new JavaScriptSerializer();
             string dir = Path.GetDirectoryName(ConfigPath);
@@ -623,6 +758,7 @@ internal sealed class MainForm : Form
         string vr = cboSteamVr.Text.Trim();
         string cf = _cf20Exe;
         if (cf.Length == 0) cf = DetectCf20();
+        int mode = CurrentMode();
         bool doCf = chkStartCf20.Checked;
         bool doVr = chkStartSteamVr.Checked;
         bool doDisp = chkSetDisplay.Checked;
@@ -631,12 +767,12 @@ internal sealed class MainForm : Form
 
         SaveConfig();
         SetBusy(true);
-        Log("=== 开始连接 HUAWEI VR Glass ===");
+        Log("=== 开始【" + ModeName(mode) + "】模式 ===");
         Log("管理员权限: " + (IsAdmin() ? "是" : "否"));
 
         var t = new Thread(delegate()
         {
-            int err = RunConnectFlow(vr, cf, doCf, chkCf20Dual.Checked, doVr, doDisp, doMove, resMode, Log);
+            int err = RunConnectFlow(vr, cf, doCf, chkCf20Dual.Checked, doVr, doDisp, doMove, resMode, mode, Log);
             Log(err == 0 ? "=== 连接流程完成 ===" : "=== 连接完成，有 " + err + " 个警告（见上） ===");
             SetStatus(err == 0 ? "连接完成" : "连接完成，有 " + err + " 个警告");
             SetBusy(false);
@@ -663,19 +799,26 @@ internal sealed class MainForm : Form
             }
             string cf = (!string.IsNullOrEmpty(c.Cf20) && File.Exists(c.Cf20)) ? c.Cf20 : DetectCf20();
 
-            log("=== 命令行连接 HUAWEI VR Glass ===");
+            int mode = c.Mode;
+            log("=== 命令行【" + ModeName(mode) + "】模式 ===");
             log("管理员权限: " + (IsAdmin() ? "是" : "否"));
             log("SteamVR: " + (vr.Length > 0 ? vr : "(未找到，回落到 steam://)"));
             log("CF20: " + (cf.Length > 0 ? cf : "(未找到)"));
 
             int resMode = c.SetDisplay ? c.ResMode : -1;
-            int err = RunConnectFlow(vr, cf, c.StartCf20, c.Cf20Dual, c.StartSteamVr, c.SetDisplay, c.MoveDisplay, resMode, log);
+            int err = RunConnectFlow(vr, cf, c.StartCf20, c.Cf20Dual, c.StartSteamVr, c.SetDisplay, c.MoveDisplay, resMode, mode, log);
             log(err == 0 ? "=== 连接流程完成 ===" : "=== 连接完成，有 " + err + " 个警告（见上） ===");
             log("错误数: " + err);
             File.WriteAllText(outFile, string.Join("\r\n", lines.ToArray()), new UTF8Encoding(false));
 
+            // 投屏模式：HwVRDesktop 是独立进程，运行期间保持本进程以维持加载项禁用状态
+            if (mode == MODE_CAST)
+            {
+                int guard = 0;
+                while (ProcAlive("HwVRDesktop") && guard++ < 1440) Thread.Sleep(5000);
+            }
             // 共享内存靠进程存活维持：命令行模式在 SteamVR 运行期间驻留后台
-            if (c.StartSteamVr)
+            else if (c.StartSteamVr)
             {
                 for (int i = 0; i < 60 && !ProcAlive("vrserver"); i++) Thread.Sleep(1000);
                 int guard = 0;
@@ -693,8 +836,8 @@ internal sealed class MainForm : Form
         File.WriteAllText(outFile, string.Join("\r\n", lines.ToArray()), new UTF8Encoding(false));
     }
 
-    // 连接流程本体：GUI 与命令行 --connect 共用
-    internal static int RunConnectFlow(string vr, string cf, bool doCf, bool dual, bool doVr, bool doDisp, bool doMove, int resMode, Action<string> log)
+    // 连接流程本体：GUI 与命令行 --connect 共用。mode 决定走哪条模块路径。
+    internal static int RunConnectFlow(string vr, string cf, bool doCf, bool dual, bool doVr, bool doDisp, bool doMove, int resMode, int mode, Action<string> log)
     {
         int err = 0;
         try
@@ -715,7 +858,6 @@ internal sealed class MainForm : Form
             if (glass == null) { log("    未发现 VR Glass 显示器"); err++; }
             else log("    VR Glass: " + glass + "  " + glassName);
             log("    IMU HID: " + (PnpExists("%VID_12D1&PID_1092%") ? "OK" : "缺失"));
-            if (!PnpExists("%VID_12D1&PID_1092%")) err++;
 
             log("[2/6] NVIDIA 直连白名单");
             EnsureNvidiaWhitelist(log);
@@ -724,34 +866,67 @@ internal sealed class MainForm : Form
             if (doDisp) ApplyDisplayMode(log, doMove, resMode);
             else log("    已跳过（未勾选调整分辨率）");
 
-            log("[4/6] SteamVR 外部驱动登记");
+            // ===== 投屏模式：桌面镜像直出眼镜屏，完全不碰 SteamVR / 驱动 / CF20 =====
+            if (mode == MODE_CAST)
+            {
+                log("[4/6] 投屏模式：禁用全部 SteamVR 驱动加载项");
+                if (ReadConfig().AutoManageAddons) SetAddonsForMode(MODE_CAST, false, log);
+                else log("    自动管理加载项已关闭（投屏模式仍建议禁用 VR 驱动避免占用眼镜屏）");
+
+                log("[5/6] 启动桌面投屏 HwVRDesktop");
+                int cErr = StartCast(log);
+                err += cErr;
+
+                log("[6/6] 完成（投屏不走 SteamVR）");
+                return err;
+            }
+
+            // ===== 6DoF 模式：华为官方 huaweiVR 驱动（头显 + 原生左右手柄）=====
+            bool is6 = (mode == MODE_6DOF);
+            log("[4/6] SteamVR 外部驱动登记" + (is6 ? "（6DoF：huaweiVR）" : "（3DoF：huaweicv1pro + cf20vive）"));
             CleanSafeModeBlocks(log);
             string reg = FindVrPathRegFor(vr);
             if (reg == null) { log("    未找到 vrpathreg.exe，跳过驱动登记"); err++; }
             else
             {
                 log("    vrpathreg: " + reg);
-                if (Directory.Exists(NoloDriverDir)) RegisterDriver(reg, NoloDriverDir, false, log);
-                else { log("    VR Glass 驱动目录缺失：exe 同目录需要 driver\\huaweicv1pro"); err++; }
-
-                if (doCf)
+                if (is6)
                 {
-                    string cfDriver = Cf20DriverDir(cf);
-                    if (cfDriver != null) RegisterDriver(reg, cfDriver, false, log);
-                    else log("    未找到 CF20 的 driver\\cf20vive（不影响 Xbox/飞鼠模式）");
+                    if (Directory.Exists(HuaweiVrDriverDir)) RegisterDriver(reg, HuaweiVrDriverDir, false, log);
+                    else { log("    华为 6DoF 驱动缺失：exe 同目录需要 driver\\huaweiVR"); err++; }
+                    PruneStaleExternalDrivers(reg, HuaweiVrDriverDir, null, log);
                 }
-                PruneStaleExternalDrivers(reg, NoloDriverDir, Cf20DriverDir(cf), log);
+                else
+                {
+                    if (Directory.Exists(NoloDriverDir)) RegisterDriver(reg, NoloDriverDir, false, log);
+                    else { log("    VR Glass 驱动目录缺失：exe 同目录需要 driver\\huaweicv1pro"); err++; }
+
+                    if (doCf)
+                    {
+                        string cfDriver = Cf20DriverDir(cf);
+                        if (cfDriver != null) RegisterDriver(reg, cfDriver, false, log);
+                        else log("    未找到 CF20 的 driver\\cf20vive（不影响 Xbox/飞鼠模式）");
+                    }
+                    PruneStaleExternalDrivers(reg, NoloDriverDir, Cf20DriverDir(cf), log);
+                }
             }
 
-            // 加载项自动管理：驱动登记后、SteamVR 启动前，把本方案驱动 enable=true
-            if (ReadConfig().AutoManageAddons) SetAddonsEnabled(true, log);
-            else log("    自动管理加载项已关闭，跳过启用");
+            // 加载项自动管理：按模式写入驱动组合（驱动登记后、SteamVR 启动前）
+            if (ReadConfig().AutoManageAddons) SetAddonsForMode(mode, doCf, log);
+            else log("    自动管理加载项已关闭，跳过");
 
             log("[5/6] 外设与追踪服务");
-            if (doCf) StartCf20(cf, log, dual); else log("    已跳过 CF20 启动");
-            StartNoloHome(log);
-            EnsureNoloSharedMemory(log);
-            EnsureStandingHeight(ReadConfig().StandingHeight, log);
+            if (is6)
+            {
+                log("    6DoF：姿态由 huaweiVR 驱动内置 SLAM（头显双摄 + 原生手柄）提供，跳过 CF20 / NOLO 共享内存。");
+            }
+            else
+            {
+                if (doCf) StartCf20(cf, log, dual); else log("    已跳过 CF20 启动");
+                StartNoloHome(log);
+                EnsureNoloSharedMemory(log);
+                EnsureStandingHeight(ReadConfig().StandingHeight, log);
+            }
             Thread.Sleep(2000);
 
             log("[6/6] 启动 SteamVR");
@@ -1342,6 +1517,37 @@ internal sealed class MainForm : Form
         return false;
     }
 
+    // 投屏模式：启动 HwVRDesktop（桌面镜像直出眼镜屏）。返回错误计数。
+    static int StartCast(Action<string> log)
+    {
+        string exe = CastExe;
+        if (exe.Length == 0)
+        {
+            log("    未找到 HwVRDesktop.exe（应与启动器同目录）；投屏程序缺失。");
+            return 1;
+        }
+        if (ProcAlive("HwVRDesktop"))
+        {
+            log("    HwVRDesktop 已在运行，不重复启动。");
+            return 0;
+        }
+        try
+        {
+            var psi = new ProcessStartInfo(exe);
+            psi.WorkingDirectory = Path.GetDirectoryName(exe);
+            psi.UseShellExecute = false;
+            Process.Start(psi);
+            log("    已启动桌面投屏 HwVRDesktop.exe（眼镜屏 3200x1600 直出）。");
+            log("    快捷键：Ctrl+Alt+Home 回中 / Ctrl+Alt+方向键 平移 / Ctrl+Alt+Q 退出（需先在 ini 绑定 exit）。");
+            return 0;
+        }
+        catch (Exception e)
+        {
+            log("    启动 HwVRDesktop 失败: " + e.Message);
+            return 1;
+        }
+    }
+
     static void StartNoloHome(Action<string> log)
     {
         if (ProcAlive("NOLO_HOME")) { log("    NOLO HOME 已在运行，复用。"); return; }
@@ -1874,23 +2080,55 @@ internal sealed class MainForm : Form
 
     // SteamVR 加载项（Add-on）自动管理：
     // 驱动是否加载由全局 steamvr.vrsettings 里的 "driver_<manifest名>".enable 决定，
-    // 会覆盖驱动自带 default.vrsettings 的默认值。这里在“连接”时把本方案的三个
-    // 加载项置为启用，在“退出启动器”时置为禁用，让它们跟随启动器生命周期，
-    // 不常驻占用（否则不玩 VR 时 vrserver 也会一直加载头显/手柄驱动）。
-    static readonly string[] ManagedAddons = { "driver_huaweicv1pro", "driver_cf20vive" };
+    // 会覆盖驱动自带 default.vrsettings 的默认值。三模式各自需要不同的驱动组合：
+    //   3DoF → huaweicv1pro + cf20vive
+    //   6DoF → huaweiVR（自带华为原生左右手柄）
+    //   投屏 → 全部禁用（不走 SteamVR）
+    // 切换模式即按组合改写 enable，退出启动器时全部禁用，避免常驻占用。
+    static readonly string[] ManagedAddons = { "driver_huaweicv1pro", "driver_cf20vive", "driver_huaweiVR" };
 
+    // 按模式计算每个加载项应处的状态
+    static bool AddonWanted(int mode, string addon, bool doCf)
+    {
+        if (mode == MODE_6DOF) return addon == "driver_huaweiVR";
+        if (mode == MODE_CAST) return false;
+        // 3DoF：头显驱动必开；手柄驱动仅在启用 CF20 时开
+        if (addon == "driver_huaweicv1pro") return true;
+        if (addon == "driver_cf20vive") return doCf;
+        return false;
+    }
+
+    // 将当前模式的加载项组合写入 steamvr.vrsettings（doCf 表示 3DoF 下是否启用 CF20 手柄）
+    static void SetAddonsForMode(int mode, bool doCf, Action<string> log)
+    {
+        WriteAddons(delegate(string g) { return AddonWanted(mode, g, doCf); },
+                    "模式加载项[" + ModeName(mode) + "]", log);
+    }
+
+    // 兼容旧调用：全部启用 / 全部禁用
     static void SetAddonsEnabled(bool enable, Action<string> log)
+    {
+        WriteAddons(delegate(string g) { return enable; },
+                    "加载项" + (enable ? "启用" : "禁用"), log);
+    }
+
+    static string ModeName(int mode)
+    {
+        return mode == MODE_6DOF ? "6DoF" : (mode == MODE_CAST ? "投屏" : "3DoF");
+    }
+
+    static void WriteAddons(Func<string, bool> wanted, string what, Action<string> log)
     {
         string settings = FindSteamVrSettings();
         if (settings == null || !File.Exists(settings))
         {
-            log("    未找到 steamvr.vrsettings，跳过加载项" + (enable ? "启用" : "禁用"));
+            log("    未找到 steamvr.vrsettings，跳过" + what);
             return;
         }
         // SteamVR 运行中写文件会被其退出时的写回覆盖；跳过并提示。
         if (ProcAlive("vrserver"))
         {
-            log("    SteamVR 正在运行，跳过加载项" + (enable ? "启用" : "禁用") + "（退出 SteamVR 后再生效）");
+            log("    SteamVR 正在运行，跳过" + what + "（退出 SteamVR 后再生效）");
             return;
         }
         try
@@ -1906,24 +2144,25 @@ internal sealed class MainForm : Form
                 if (sub == null) { sub = new Dictionary<string, object>(); d[g] = sub; }
                 object cur;
                 bool isOn = sub.TryGetValue("enable", out cur) && cur is bool && (bool)cur;
-                if (isOn != enable)
+                bool want = wanted(g);
+                if (isOn != want)
                 {
-                    sub["enable"] = enable;
-                    changed.Add(g);
+                    sub["enable"] = want;
+                    changed.Add(g + "=" + (want ? "开" : "关"));
                 }
             }
             if (changed.Count == 0)
             {
-                log("    加载项已是" + (enable ? "启用" : "禁用") + "状态（无需改动）");
+                log("    " + what + "已符合（无需改动）");
                 return;
             }
             // 首次改写前备份一份原始配置，便于回滚。
             string bak = settings + ".vrglass.bak";
             try { if (!File.Exists(bak)) File.Copy(settings, bak, true); } catch { }
             File.WriteAllText(settings, ser.Serialize(d), new UTF8Encoding(false));
-            log("    加载项已" + (enable ? "启用" : "禁用") + ": " + string.Join(", ", changed.ToArray()));
+            log("    " + what + ": " + string.Join(", ", changed.ToArray()));
         }
-        catch (Exception e) { log("    加载项" + (enable ? "启用" : "禁用") + "失败: " + e.Message); }
+        catch (Exception e) { log("    " + what + "失败: " + e.Message); }
     }
 
     // SteamVR 崩溃后会把驱动标记为 blocked_by_safe_mode，导致驱动不再加载

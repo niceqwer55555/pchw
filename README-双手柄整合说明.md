@@ -2,6 +2,17 @@
 
 本文档说明把 [`AntennaBaobao/CF20-Controller`](https://github.com/AntennaBaobao/CF20-Controller) 源码整合进 VrGlassLite 启动器，并扩展为「多只实体 CF20 各模拟一只手」的方案。
 
+> **v3 起启动器提供三个可随时切换的运行模块（SteamVR 加载项随模式自动切换）**：
+>
+> | 模式 | 头显 / 追踪 | 手柄 | SteamVR 加载项 | 说明 |
+> | --- | --- | --- | --- | --- |
+> | **3DoF** | NOLO `huaweicv1pro` | CF20（内置蓝牙配对） | `driver_huaweicv1pro` + `driver_cf20vive` | HUAWEI VR Glass 作扩展显示器直出，头显 3DoF |
+> | **6DoF** | 华为官方 `huaweiVR`（SLAM，头显双摄空间定位） | 华为原生左右手柄 | 仅 `driver_huaweiVR` | 逆向华为 PC VR 助手 v11 随包分发的官方驱动，CF20 不参与 |
+> | **投屏** | `HwVRDesktop` 桌面镜像直出眼镜屏 | 无需手柄 | 全部禁用 | 不启动 SteamVR，桌面跟随头动（3DoF），参考 `fkun1754/HwVRGlassLite` |
+>
+> 在启动器顶部「运行模式」单选切换；切换即刻同步加载项组合，连接时按对应流程启动。
+> 投屏模块源码在 `desktop-mode/`，6DoF 驱动在 `driver/huaweiVR/`，均由 CI 自动编译/打包。
+
 ## 一、整合后的目录结构
 
 ```

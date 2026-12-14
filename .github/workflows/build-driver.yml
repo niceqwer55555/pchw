@@ -3,7 +3,8 @@ name: 编译并发布 VrGlassLite 启动器 + 双手柄驱动
 # 触发方式：
 #   1) 推送 tag（匹配 v* 或 cf20-*，如 v1.0.0）→ 自动编译，并用该 tag 名发布同名 Release
 #   2) 在 Actions 页面手动 Run workflow → 按 UTC 时间戳生成 tag 发布 Release
-# 产物：启动器 exe(x86) + 配置 + 双手柄驱动 DLL + 说明，打成一个 zip。
+# 产物：启动器 exe(x86) + 3DoF 双手柄驱动 + 6DoF 官方驱动 + 投屏程序 + 配置 + 说明，打成一个 zip。
+# 三模块：3DoF(NOLO huaweicv1pro+CF20) / 6DoF(华为 huaweiVR) / 投屏(HwVRDesktop)，加载项随模式切换。
 # 注：本工作流通过 API 创建的 tag/Release 不会再次触发 push 事件，无递归问题。
 on:
   push:
@@ -58,11 +59,38 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $zigExe.Directory.FullName
           Write-Host "zig.exe: $($zigExe.FullName)"
 
+      - name: 安装 MinGW-w64（编译投屏程序 HwVRDesktop）
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            mingw-w64-x86_64-gcc
+
       - name: 校验工具链
         shell: pwsh
         run: |
           python --version
           zig version
+          & "C:\msys64\mingw64\bin\g++.exe" --version | Select-Object -First 1
+
+      - name: 编译投屏程序 HwVRDesktop（MinGW-w64 静态链接）
+        shell: pwsh
+        run: |
+          $gpp = "C:\msys64\mingw64\bin\g++.exe"
+          if (-not (Test-Path $gpp)) { throw "未找到 MinGW g++: $gpp" }
+          $srcRoot = (Resolve-Path "..").Path
+          $dm = Join-Path $srcRoot "desktop-mode"
+          $srcDir = Join-Path $dm "src"
+          $out = (Join-Path $srcRoot "HwVRDesktop.exe").Replace('\','/')
+          $srcFiles = Get-ChildItem $srcDir -Filter *.cpp | ForEach-Object { $_.FullName.Replace('\','/') }
+          $inc1 = "-I" + $srcDir.Replace('\','/')
+          $inc2 = "-I" + $dm.Replace('\','/')
+          & $gpp -O2 -s -static -municode -mwindows -o $out @srcFiles $inc1 $inc2 `
+            -ld3d11 -ldxgi -ld3dcompiler -lwindowscodecs -lole32 -luuid -lsetupapi -lhid -lstrmiids `
+            -lshell32 -ladvapi32 -lcomctl32 -lwbemuuid -loleaut32 -lpdh -static-libgcc -static-libstdc++
+          if ($LASTEXITCODE -ne 0) { throw "HwVRDesktop 编译失败 (exit $LASTEXITCODE)" }
+          Get-Item (Join-Path $srcRoot "HwVRDesktop.exe") | Select-Object Name, Length
 
       - name: 下载并校验 OpenVR 头文件
         shell: pwsh
@@ -164,39 +192,56 @@ jobs:
           # 3a) Xbox 模式所需的 ViGEm 客户端库（DllImport 从 exe 同目录加载）
           $viGEm = Join-Path $repoRoot "CF20-Controller-v0.1.2-windows-x64/CF20-Controller/third_party/vigem/ViGEmClient.dll"
           if (Test-Path $viGEm) { Copy-Item $viGEm (Join-Path $stage "ViGEmClient.dll") }
-          # 3b) VR Glass 头显驱动 huaweicv1pro（免装 NOLO，随包分发，启动器按 exe 同目录 driver\huaweicv1pro 自动登记）
+          # 3b) VR Glass 头显驱动 huaweicv1pro（3DoF 模块，免装 NOLO，随包分发）
           Copy-Item (Join-Path $repoRoot "driver\huaweicv1pro") (Join-Path $stage "driver\huaweicv1pro") -Recurse
-          # 4) 整合说明文档
+          # 3c) 华为官方 6DoF 驱动 huaweiVR（6DoF 模块，含 SLAM + 原生左右手柄）
+          Copy-Item (Join-Path $repoRoot "driver\huaweiVR") (Join-Path $stage "driver\huaweiVR") -Recurse
+          # 4) 投屏模块：HwVRDesktop + 配置 + 使用说明
+          Copy-Item (Join-Path $repoRoot "HwVRDesktop.exe") (Join-Path $stage "HwVRDesktop.exe")
+          $dmIni = Join-Path $repoRoot "desktop-mode\desktop_mode.ini"
+          if (Test-Path $dmIni) { Copy-Item $dmIni (Join-Path $stage "desktop_mode.ini") }
+          Copy-Item (Join-Path $repoRoot "desktop-mode\使用说明.md") (Join-Path $stage "投屏模式-使用说明.md")
+          # 5) 整合说明文档
           Copy-Item (Join-Path $repoRoot "README-双手柄整合说明.md") (Join-Path $stage "README-双手柄整合说明.md")
 
           @"
-          VrGlassLite 启动器 + CF20 双手柄驱动（自动编译版）
+          VrGlassLite 启动器（3DoF / 6DoF / 投屏 三模块，可随时切换）
           Tag: $tag
-          编译工具链: .NET Framework csc (启动器, x86) / Zig 0.15.2 (驱动, x64 msvc)
+          编译工具链: .NET Framework csc (启动器, x86) / Zig 0.15.2 (驱动, x64 msvc) / MinGW-w64 (投屏, x64)
+
+          ── 三个运行模块（启动器顶部「运行模式」切换，SteamVR 加载项随模式自动切换）──
+          [3DoF] NOLO huaweicv1pro 头显 + CF20 内置蓝牙手柄；加载=huaweicv1pro+cf20vive
+          [6DoF] 华为官方 huaweiVR 驱动（SLAM 空间定位 + 原生左右手柄）；加载=huaweiVR
+          [投屏] HwVRDesktop 桌面镜像直出眼镜屏，不启动 SteamVR；加载=全部禁用
 
           ── 包内文件 ──
-          VrGlassLauncher.exe        主图形启动器（内置 C# 蓝牙配对，无需 Python 工具）
+          VrGlassLauncher.exe        主图形启动器（内置 C# 蓝牙配对 + 三模式切换）
           VrGlassOneClick.exe        命令行一键启动器
-          VrGlassLauncher.config.json 启动器配置
+          VrGlassLauncher.config.json 启动器配置（新增 Mode 字段记住上次模式）
           trackConfig.json           手柄轨道配置
-          driver_cf20vive.dll        双手柄 OpenVR 驱动（hand=0 右手 / hand=1 左手）
+          driver_cf20vive.dll        CF20 双手柄 OpenVR 驱动（hand=0 右手 / hand=1 左手）
           driver.vrdrivermanifest    驱动清单
-          driver\huaweicv1pro\      VR Glass 头显驱动（免装 NOLO，启动时自动登记）
+          driver\huaweicv1pro\      3DoF 头显驱动（免装 NOLO，自动登记）
+          driver\huaweiVR\          6DoF 官方驱动（SLAM + 原生左右手柄，自动登记）
+          HwVRDesktop.exe           投屏程序（桌面镜像直出，随包编译）
+          desktop_mode.ini          投屏配置（默认开启头动跟随）
+          投屏模式-使用说明.md        投屏热键与配置说明
           ViGEmClient.dll            Xbox 模式所需的虚拟手柄客户端库
           README-双手柄整合说明.md     完整使用与构建文档
 
-          ── 使用方法（内置蓝牙，已脱离外部 CF20 工具）──
+          ── 使用方法 ──
           1. 把本包全部文件解压到任意目录（例如 VrGlassLite），无需另外安装 CF20-Controller。
-          2. 手柄配对：按一下 CF20 任意键唤醒 → 点「扫描手柄」→ 在列表里选中你的手柄 →
-             「映射到」选右手或左手 → 点「连接」。连过一次即被记住，下次勾选
-             「连接时自动连接已配对的 CF20 手柄」即可自动重连；双手柄请各配一次。
-          3. 「自定义 SteamVR」选好目录（或留空自动探测）；启动器会自行登记
-             huaweicv1pro 头显驱动 + cf20vive 双手柄驱动，然后按勾选决定是否启动 SteamVR。
-             SteamVR 的启动只依赖这个目录 / steam://，与是否装 NOLO 无关。
-          4. 模拟模式：Vive（供 SteamVR 双手柄，默认）/ Xbox（需先装 ViGEmBus）/ 飞鼠 / 触摸板鼠标。
-          5. 显示选项可选「自适应」/ 强制 3200x1600@90 / 1920x1080@60，并可把眼镜屏移到主屏右侧。
-          6. 加载项随启动器生命周期：连接时启用驱动，退出时禁用（可在第 2 组关闭此行为）。
-          7. 游戏中准星漂移时按「回正」复位（两只手各自独立回正）。
+          2. 启动器顶部先选模式；模式切换会即时同步 SteamVR 加载项组合，无需手动改 vrsettings。
+          3. [3DoF] CF20 配对：按一下手柄唤醒 → 「扫描手柄」→ 选中 → 选映射手 → 「连接」；
+             连过即记住，勾「连接时自动连接已配对手柄」可自动重连；双手柄各配一次。
+             选好 SteamVR 目录（或留空自动探测），点「连接 VR Glass」。
+          4. [6DoF] 确保 6DoF 套件（双目摄像头）已连；手柄用华为自带的原生左右手柄（非 CF20）；
+             选好 SteamVR 目录，点「启动 6DoF VR」。
+          5. [投屏] 无需 SteamVR / 手柄；点「启动投屏」即可把 Windows 桌面画进眼镜。
+             热键：Ctrl+Alt+Home 回中、方向键平移、+/- 缩放、Ctrl+Alt+N 换屏、Ctrl+Alt+Q 退出。
+          6. 显示选项可选「自适应」/ 强制 3200x1600@90 / 1920x1080@60，并可把眼镜屏移到主屏右侧。
+          7. 加载项随模式 + 启动器生命周期：进入模式启用对应驱动，退出启动器全部禁用。
+          8. 3DoF 游戏中准星漂移时按「回正」复位（两只手各自独立回正）。
           "@ | Set-Content -Path (Join-Path $stage "README-安装说明.txt") -Encoding UTF8
 
           $zip = "VrGlassLite-$tag.zip"
@@ -208,18 +253,19 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.stamp.outputs.tag }}
-          name: VrGlassLite 启动器 + 双手柄驱动 ${{ steps.stamp.outputs.tag }}
+          name: VrGlassLite 三模式启动器 ${{ steps.stamp.outputs.tag }}
           body: |
-            ## VrGlassLite 启动器 + CF20 双手柄驱动（自动编译）
+            ## VrGlassLite 启动器（3DoF / 6DoF / 投屏 三模块，可随时切换）
 
-            由 GitHub Actions 从源码编译：
+            由 GitHub Actions 从源码编译，SteamVR 加载项随模式自动切换：
 
-            - **启动器**：`1/VrGlassLauncher.cs` + `VrGlassOneClick.cs`，用 .NET Framework csc 编译为 32 位 exe（已改造「双手柄」开关）
-            - **驱动**：`cf20-controller/driver/native/cf20_driver.cpp`，Zig 0.15.2 编译，支持左右手两个 Vive 控制器
-            - **配置 + 说明**：`VrGlassLauncher.config.json`、`trackConfig.json`、整合说明
+            - **3DoF**：NOLO `huaweicv1pro` 头显 + CF20 内置蓝牙双手柄（`driver_cf20vive`，Zig 0.15.2 编译）
+            - **6DoF**：逆向华为 PC VR 助手 v11 随包分发的官方 `huaweiVR` 驱动（SLAM 空间定位 + 原生左右手柄）
+            - **投屏**：集成 `fkun1754/HwVRGlassLite` 的 `HwVRDesktop` 桌面镜像源码，MinGW-w64 编译，直出眼镜屏不走 SteamVR
+            - **启动器**：`1/VrGlassLauncher.cs` + `VrGlassOneClick.cs`，.NET Framework csc 编译为 32 位 exe
 
-            下载 `VrGlassLite-*.zip`，按包内 `README-安装说明.txt` 覆盖到你的 VrGlassLite 目录与 SteamVR 驱动目录即可。
+            下载 `VrGlassLite-*.zip`，按包内 `README-安装说明.txt` 覆盖到你的 VrGlassLite 目录即可。
 
-            > 编译环境：Windows；启动器 = .NET Framework csc (x86)；驱动 = Zig 0.15.2 (x86_64 msvc ABI，OpenVR 头文件 SHA-256 校验)。
+            > 编译环境：Windows；启动器 = .NET Framework csc (x86)；驱动 = Zig 0.15.2 (x86_64 msvc)；投屏 = MinGW-w64 (x64 静态)。
           files: ${{ steps.pack.outputs.zip }}
           fail_on_unmatched_files: true
