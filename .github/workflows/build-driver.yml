@@ -1,8 +1,9 @@
-name: 编译并发布双手柄驱动
+name: 编译并发布 VrGlassLite 启动器 + 双手柄驱动
 
 # 触发方式：
 #   1) 推送 tag（匹配 v* 或 cf20-*，如 v1.0.0）→ 自动编译，并用该 tag 名发布同名 Release
 #   2) 在 Actions 页面手动 Run workflow → 按 UTC 时间戳生成 tag 发布 Release
+# 产物：启动器 exe(x86) + 配置 + 双手柄驱动 DLL + 说明，打成一个 zip。
 # 注：本工作流通过 API 创建的 tag/Release 不会再次触发 push 事件，无递归问题。
 on:
   push:
@@ -71,6 +72,38 @@ jobs:
         shell: pwsh
         run: .\tools\Build-Driver.ps1 -Zig zig -Python python
 
+      - name: 编译启动器（VrGlassLauncher / VrGlassOneClick）
+        shell: pwsh
+        run: |
+          # Windows runner 自带 .NET Framework 4.x 的 csc.exe（源码为 C# 5 语法，完全兼容）
+          $csc = "C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe"
+          if (-not (Test-Path $csc)) { throw "未找到 csc.exe: $csc" }
+          $fx = Split-Path -Parent $csc
+          $asmNames = @(
+            "mscorlib.dll", "System.dll", "System.Core.dll", "System.Data.dll",
+            "System.Drawing.dll", "System.Windows.Forms.dll",
+            "System.Management.dll", "System.Web.Extensions.dll", "System.Xml.dll"
+          )
+          $refs = @()
+          foreach ($a in $asmNames) { $refs += "/r:$fx\$a" }
+
+          $srcRoot = (Resolve-Path "..").Path
+          $src = Join-Path $srcRoot "1"
+          $outMain = Join-Path $srcRoot "VrGlassLauncher.exe"
+          $outOne = Join-Path $srcRoot "VrGlassOneClick.exe"
+          $srcMain = Join-Path $src "VrGlassLauncher.cs"
+          $srcOne = Join-Path $src "VrGlassOneClick.cs"
+
+          # 主启动器（WinForms GUI，32 位）
+          & $csc /nologo /target:winexe /platform:x86 /optimize+ /out:$outMain @refs $srcMain
+          if ($LASTEXITCODE -ne 0) { throw "VrGlassLauncher 编译失败 (exit $LASTEXITCODE)" }
+
+          # 命令行一键启动器（控制台，32 位）
+          & $csc /nologo /target:exe /platform:x86 /optimize+ /out:$outOne @refs $srcOne
+          if ($LASTEXITCODE -ne 0) { throw "VrGlassOneClick 编译失败 (exit $LASTEXITCODE)" }
+
+          Get-Item $outMain, $outOne | Select-Object Name, Length
+
       - name: 确定 Tag 名
         id: stamp
         shell: pwsh
@@ -90,62 +123,72 @@ jobs:
           }
           "tag=$tag" >> $env:GITHUB_OUTPUT
 
-      - name: 打包驱动与安装说明
+      - name: 打包启动器 + 驱动 + 配置 + 说明
         id: pack
         shell: pwsh
         run: |
           $tag = "${{ steps.stamp.outputs.tag }}"
           # 打包到仓库根，方便 action-gh-release 按相对仓库根的路径上传
           $repoRoot = (Resolve-Path "..").Path
-          $stage = Join-Path $repoRoot "cf20vive-$tag"
+          $stage = Join-Path $repoRoot "VrGlassLite-$tag"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
+          # 1) 新编译的启动器（32 位 .NET Framework）
+          Copy-Item (Join-Path $repoRoot "VrGlassLauncher.exe") (Join-Path $stage "VrGlassLauncher.exe")
+          Copy-Item (Join-Path $repoRoot "VrGlassOneClick.exe") (Join-Path $stage "VrGlassOneClick.exe")
+          # 2) 配置文件（1/ 下）
+          Copy-Item "1/VrGlassLauncher.config.json" (Join-Path $stage "VrGlassLauncher.config.json")
+          Copy-Item "1/trackConfig.json" (Join-Path $stage "trackConfig.json")
+          # 3) 双手柄驱动 DLL + manifest
           Copy-Item "driver/cf20vive/bin/win64/driver_cf20vive.dll" (Join-Path $stage "driver_cf20vive.dll")
           Copy-Item "driver/cf20vive/driver.vrdrivermanifest" (Join-Path $stage "driver.vrdrivermanifest")
+          # 4) 整合说明文档
+          Copy-Item (Join-Path $repoRoot "README-双手柄整合说明.md") (Join-Path $stage "README-双手柄整合说明.md")
 
           @"
-          CF20 双手柄 OpenVR 驱动（自动编译版）
+          VrGlassLite 启动器 + CF20 双手柄驱动（自动编译版）
           Tag: $tag
-          编译工具链: Zig 0.15.2 / x86_64-pc-windows-msvc
+          编译工具链: .NET Framework csc (启动器, x86) / Zig 0.15.2 (驱动, x64 msvc)
 
-          支持 hand=0(右手) / hand=1(左手) 两个 Vive 控制器，
-          对应 serial: CF20-VIVE-RIGHT / CF20-VIVE-LEFT。
+          ── 包内文件 ──
+          VrGlassLauncher.exe        主图形启动器（已改造：勾选「双手柄」自动拉起两个 CF20 实例）
+          VrGlassOneClick.exe        命令行一键启动器
+          VrGlassLauncher.config.json 启动器配置
+          trackConfig.json           手柄轨道配置
+          driver_cf20vive.dll        双手柄 OpenVR 驱动（hand=0 右手 / hand=1 左手）
+          driver.vrdrivermanifest    驱动清单
+          README-双手柄整合说明.md     完整使用与构建文档
 
-          ── 安装方法 ──
-          1. 退出 SteamVR。
-          2. 找到自定义 SteamVR 的驱动目录，例如：
-             <SteamVR>\drivers\cf20vive\
-             （若使用 VrGlassLite，则在其 CF20-Controller 包内的 driver\cf20vive\）
-          3. 用本目录里的两个文件覆盖：
-             driver_cf20vive.dll      -> bin\win64\driver_cf20vive.dll
-             driver.vrdrivermanifest  -> driver.vrdrivermanifest
-          4. 重新启动 SteamVR，确认出现两个 Vive 控制器。
-          5. 启动两只 CF20（一只默认右手，一只 --hand left），
-             或在 VrGlassLite 启动器勾选「双手柄」自动拉起两个实例。
-
-          注意：本驱动由源码编译，未包含 ViGEm / 蓝牙运行时依赖。
-          手柄连接仍由 Python 控制器 + bleak(Steam 端 WinRT BLE) 负责。
+          ── 使用方法 ──
+          1. 把 VrGlassLauncher.exe / VrGlassOneClick.exe 及两个 .json 覆盖到你的 VrGlassLite 目录。
+          2. 把 driver_cf20vive.dll -> <自定义SteamVR>\drivers\cf20vive\bin\win64\，
+             driver.vrdrivermanifest -> <自定义SteamVR>\drivers\cf20vive\。
+          3. 退出并重启 SteamVR，确认出现 CF20-VIVE-RIGHT / CF20-VIVE-LEFT 两个控制器。
+          4. 启动 VrGlassLauncher，勾选「双手柄」，把两只 CF20 分别作为右手 / 左手连接。
+          5. 游戏中准星漂移时按「回正」复位（两只手各自独立回正）。
           "@ | Set-Content -Path (Join-Path $stage "README-安装说明.txt") -Encoding UTF8
 
-          $zip = "cf20vive-$tag.zip"
+          $zip = "VrGlassLite-$tag.zip"
           Compress-Archive -Path $stage -DestinationPath (Join-Path $repoRoot $zip) -Force
           "zip=$zip" >> $env:GITHUB_OUTPUT
           Get-Item (Join-Path $repoRoot $zip) | Select-Object FullName, Length
 
-      - name: 创建 Release 并上传驱动包
+      - name: 创建 Release 并上传程序包
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.stamp.outputs.tag }}
-          name: CF20 双手柄驱动 ${{ steps.stamp.outputs.tag }}
+          name: VrGlassLite 启动器 + 双手柄驱动 ${{ steps.stamp.outputs.tag }}
           body: |
-            ## CF20 双手柄 OpenVR 驱动（自动编译）
+            ## VrGlassLite 启动器 + CF20 双手柄驱动（自动编译）
 
-            由 GitHub Actions 使用 Zig 0.15.2 从 `cf20-controller/driver/native/cf20_driver.cpp` 编译。
+            由 GitHub Actions 从源码编译：
 
-            - 支持左右手两个 Vive 控制器（`CF20-VIVE-RIGHT` / `CF20-VIVE-LEFT`）
-            - 按帧中的 `hand` 字段分发姿态与按键
-            - 下载 `cf20vive-*.zip`，按包内说明覆盖到 SteamVR 驱动目录即可
+            - **启动器**：`1/VrGlassLauncher.cs` + `VrGlassOneClick.cs`，用 .NET Framework csc 编译为 32 位 exe（已改造「双手柄」开关）
+            - **驱动**：`cf20-controller/driver/native/cf20_driver.cpp`，Zig 0.15.2 编译，支持左右手两个 Vive 控制器
+            - **配置 + 说明**：`VrGlassLauncher.config.json`、`trackConfig.json`、整合说明
 
-            > 编译环境：Windows / x86_64 / msvc ABI；OpenVR 头文件经 SHA-256 校验。
+            下载 `VrGlassLite-*.zip`，按包内 `README-安装说明.txt` 覆盖到你的 VrGlassLite 目录与 SteamVR 驱动目录即可。
+
+            > 编译环境：Windows；启动器 = .NET Framework csc (x86)；驱动 = Zig 0.15.2 (x86_64 msvc ABI，OpenVR 头文件 SHA-256 校验)。
           files: ${{ steps.pack.outputs.zip }}
           fail_on_unmatched_files: true
