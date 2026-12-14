@@ -64,6 +64,26 @@ jobs:
           python --version
           zig version
 
+      - name: 验证 WinRT BLE 可从桌面 csc 编译（可行性探针）
+        shell: pwsh
+        run: |
+          $csc = "C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe"
+          $fx = Split-Path -Parent $csc
+          # 定位 Windows SDK 的 winmd 与 .NETCore 的 WindowsRuntime 互操作程序集
+          $winmd = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\UnionMetadata" -Filter Windows.winmd -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          $wrt = Get-ChildItem "C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETCore" -Filter System.Runtime.WindowsRuntime.dll -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          Write-Host "winmd: $($winmd.FullName)"
+          Write-Host "wrt:   $($wrt.FullName)"
+          if (-not $winmd -or -not $wrt) { throw "缺少 WinRT 引用程序集" }
+          $srcRoot = (Resolve-Path "..").Path
+          $probe = Join-Path $srcRoot "1/BleProbe.cs"
+          $out = Join-Path $env:RUNNER_TEMP "BleProbe.exe"
+          & $csc /nologo /target:exe /out:$out `
+            /r:$fx\mscorlib.dll /r:$fx\System.dll /r:$fx\System.Core.dll `
+            /r:$($winmd.FullName) /r:$($wrt.FullName) $probe
+          if ($LASTEXITCODE -ne 0) { throw "WinRT BLE 探针编译失败 (exit $LASTEXITCODE)" }
+          Write-Host "WINRT_BLE_PROBE_OK"
+
       - name: 下载并校验 OpenVR 头文件
         shell: pwsh
         run: python tools/fetch_deps.py openvr
