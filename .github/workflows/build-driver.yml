@@ -1,8 +1,14 @@
 name: 编译并发布双手柄驱动
 
-# 手动触发：在 Actions 页面点 "Run workflow" 即可。
-# 每次运行会重新编译 OpenVR 驱动，并以 UTC 时间戳命名 tag，发布一个 Release。
+# 触发方式：
+#   1) 推送 tag（匹配 v* 或 cf20-*，如 v1.0.0）→ 自动编译，并用该 tag 名发布同名 Release
+#   2) 在 Actions 页面手动 Run workflow → 按 UTC 时间戳生成 tag 发布 Release
+# 注：本工作流通过 API 创建的 tag/Release 不会再次触发 push 事件，无递归问题。
 on:
+  push:
+    tags:
+      - 'v*'
+      - 'cf20-*'
   workflow_dispatch:
     inputs:
       tag_prefix:
@@ -65,16 +71,24 @@ jobs:
         shell: pwsh
         run: .\tools\Build-Driver.ps1 -Zig zig -Python python
 
-      - name: 生成时间戳 Tag 名
+      - name: 确定 Tag 名
         id: stamp
         shell: pwsh
         run: |
-          $ts = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmss")
-          $prefix = "${{ inputs.tag_prefix }}"
-          if (-not $prefix) { $prefix = "cf20-driver" }
-          $tag = "$prefix-$ts"
+          $event = "${{ github.event_name }}"
+          if ($event -eq "push") {
+            # push tag 触发：直接使用推送进来的 tag 名，Release 与之同名
+            $tag = "${{ github.ref_name }}"
+            Write-Host "push 事件，使用推送的 tag: $tag"
+          } else {
+            # 手动触发：UTC 时间戳生成 tag
+            $ts = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmss")
+            $prefix = "${{ inputs.tag_prefix }}"
+            if (-not $prefix) { $prefix = "cf20-driver" }
+            $tag = "$prefix-$ts"
+            Write-Host "手动触发，生成时间戳 tag: $tag"
+          }
           "tag=$tag" >> $env:GITHUB_OUTPUT
-          Write-Host "本次 Tag: $tag"
 
       - name: 打包驱动与安装说明
         id: pack
