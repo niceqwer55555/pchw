@@ -256,7 +256,7 @@ internal sealed partial class MainForm : Form
         "vrserver", "vrmonitor", "vrcompositor", "vrdashboard", "vrwebhelper", "vrstartup",
         "VRGlassCompositor", "virtual_display",
         "NOLO_HOME", "GameVideoFilter", "videoDirect", "CF20-Controller",
-        "HwPCVRAssistant", "HwVRDesktop"
+        "HwPCVRAssistant", "HwVRDesktop", "VrGlassOneClick-nolo-holder"
     };
 
     // VR Glass 驱动目录：优先用 exe 同目录随包分发的 driver\huaweicv1pro（约 4MB，免装 NOLO）

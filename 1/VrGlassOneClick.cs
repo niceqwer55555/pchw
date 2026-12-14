@@ -35,7 +35,7 @@ internal static class Program
         "vrserver", "vrmonitor", "vrcompositor", "vrdashboard", "vrwebhelper", "vrstartup",
         "VRGlassCompositor", "virtual_display",
         "NOLO_HOME", "GameVideoFilter", "videoDirect", "CF20-Controller",
-        "HwPCVRAssistant", "HwVRDesktop"
+        "HwPCVRAssistant", "HwVRDesktop", "VrGlassOneClick-nolo-holder"
     };
 
     // NOLO HOME 根目录：优先读配置的 Nolo 字段，再探测常见位置。
@@ -1279,8 +1279,35 @@ internal static class Program
             try { map = MemoryMappedFile.CreateNew(NoloSharedMemoryName, NoloMapSize); }
             catch (IOException) { map = MemoryMappedFile.OpenExisting(NoloSharedMemoryName); }
             WriteNoloMapping(map);
-            System.Threading.Thread.Sleep(180000);
+            // 持有者比 SteamVR 先起：先等 vrserver 出现（最多 120 秒），再跟随它的生命周期。
+            // 驱动首次 MapViewOfFile 之后自己也会挂住这段映射，但重启 SteamVR 时旧映射可能
+            // 已被销毁，所以持有者不能写死一个短超时（原实现固定 180 秒，慢启动会失败）。
+            int waited = 0;
+            while (waited < 240 && Process.GetProcessesByName("vrserver").Length == 0)
+            {
+                System.Threading.Thread.Sleep(500);
+                waited++;
+            }
+            for (int i = 0; i < 1800; i++)
+            {
+                System.Threading.Thread.Sleep(1000);
+                if (Process.GetProcessesByName("vrserver").Length == 0) break;
+            }
             map.Dispose();
+        }
+        catch { }
+    }
+
+    // 结束上一轮遗留的共享内存持有者（它活着会锁住临时副本，且旧副本可能是旧版本）。
+    static void StopNoloHolder()
+    {
+        try
+        {
+            foreach (Process p in Process.GetProcessesByName("VrGlassOneClick-nolo-holder"))
+            {
+                try { p.Kill(); p.WaitForExit(2000); } catch { }
+                p.Dispose();
+            }
         }
         catch { }
     }
@@ -1301,9 +1328,15 @@ internal static class Program
                     string holderExe = Path.Combine(tmp, "VrGlassOneClick-nolo-holder.exe");
                     string payloadSrc = Path.Combine(ExeDir, "nolo_sharedmemory.json");
                     string payloadTmp = Path.Combine(tmp, "nolo_sharedmemory.json");
-                    File.Copy(exe, holderExe, true);
+                    // 上一轮的持有者可能还活着并锁住临时副本：先结束它再覆盖，
+                    // 否则 File.Copy 抛异常会退化成直接启动旧副本（旧版不支持 --hold-nolo，
+                    // 会当成一次完整 3DoF 启动，等于重复拉起整套环境）。
+                    StopNoloHolder();
+                    string runExe = exe;
+                    try { File.Copy(exe, holderExe, true); runExe = holderExe; }
+                    catch { }
                     if (File.Exists(payloadSrc)) File.Copy(payloadSrc, payloadTmp, true);
-                    Process.Start(new ProcessStartInfo(holderExe, "--hold-nolo")
+                    Process.Start(new ProcessStartInfo(runExe, "--hold-nolo")
                     {
                         UseShellExecute = false,
                         CreateNoWindow = true,
@@ -1510,6 +1543,9 @@ internal static class Program
                 if (seg.IndexOf("blocked by a previous safe mode", StringComparison.OrdinalIgnoreCase) >= 0) break;
                 if (seg.IndexOf("HwSlamApi", StringComparison.OrdinalIgnoreCase) >= 0) break;
                 if (seg.IndexOf("No connected devices found", StringComparison.OrdinalIgnoreCase) >= 0) break;
+                // 成功标志：驱动注册出头显即可提前结束等待（Init→Activate 打补丁后仅 ~1.5s）
+                if (seg.IndexOf("Active HMD set to huaweicv1pro", StringComparison.OrdinalIgnoreCase) >= 0) break;
+                if (seg.IndexOf("Active HMD set to huaweiVR", StringComparison.OrdinalIgnoreCase) >= 0) break;
             }
         }
         if (seg.Length == 0)
@@ -1519,6 +1555,17 @@ internal static class Program
         }
         int cut = seg.LastIndexOf("SetCurrentBinDirectory", StringComparison.OrdinalIgnoreCase);
         if (cut >= 0) seg = seg.Substring(cut);
+        // 成功优先判定：拿到 Active HMD 就不再按「Init 未完成」误报
+        if (seg.IndexOf("Active HMD set to huaweicv1pro", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            Console.WriteLine("    SteamVR 已生效：huaweicv1pro 已注册为当前头显");
+            return 0;
+        }
+        if (seg.IndexOf("Active HMD set to huaweiVR", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            Console.WriteLine("    SteamVR 已生效：huaweiVR 已注册为当前头显");
+            return 0;
+        }
         if (seg.IndexOf("blocked by a previous safe mode", StringComparison.OrdinalIgnoreCase) >= 0)
         {
             Console.WriteLine("    驱动被 SteamVR 刚回写的安全模式标记跳过（启动竞态）");

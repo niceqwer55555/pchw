@@ -128,8 +128,68 @@ Driver 'huaweicv1pro' failed to load / load_drivers in huaweicv1pro after 21.33s
 - `lowVersionDriver:true` 是现状且无效，不要再当作开关尝试。
 - 驱动 Init 依赖 `ALVR_DRIVER_FILEMAPPING_*` 共享内存存在；缺失时会快速抛 C++ 异常（`0x180008318`），这也是判断共享内存是否就位的可靠信号。
 
-## 九、遗留事项
+## 九、启动器端实测（v3.2.2 CLI，2026-12-15 00:53）
 
-1. 仓库内 `VrGlassLauncher.exe` / `VrGlassOneClick.exe` 仍是旧版（本机 `csc.exe` 被安全策略拦截，无法本地重编译），源码里的自动打补丁逻辑需等 CI 构建产物替换后才生效。
+命令：`VrGlassOneClick.exe --mode 3dof`（先把驱动还原成未打补丁版本，验证自动补丁）
+
+启动器输出关键行：
+
+```
+[4] SteamVR 外部驱动（3DoF）
+    驱动补丁：已修补 NVAPI 无限重试 @0x7C28（21s→1.5s）。     ← 自动打补丁生效
+[6] NOLO_HOME（追踪 + IMU 使能）
+    NOLO_HOME 启动后已恢复本模式驱动登记（移除 NOLO 官方驱动 1 条保留）
+    已伪造 NOLO 共享内存（4 字节长度 + NOLO 原版 JSON，驱动 Init 必需）
+```
+
+`vrserver.txt` 时间线：
+
+```
+00:53:52.081  huaweicv1pro: ===============CServerDriver Init=========
+00:53:53.626  huaweicv1pro: ===============Activate ...（1.55 秒）
+00:53:53.627  Active HMD set to huaweicv1pro.disco
+00:53:58.314  vrmonitor: Transition from 'Connecting' to 'Ready'
+```
+
+结论：自动补丁、驱动登记恢复、共享内存伪造三条链路都通了，21 秒卡点不再出现。
+
+### 实测中发现的报告误判（已修）
+
+CLI 的状态校验 `VerifySteamVr()` 只识别失败标志（`HmdNotFound` / safe mode / `HwSlamApi` 等），
+没有识别成功标志，所以在驱动其实已经成功的情况下仍打印：
+
+```
+huaweicv1pro 已进入 Init 但 30 秒未完成：检查眼镜 USB-C 握手 / NOLO 共享内存服务
+```
+
+修正：把 `Active HMD set to huaweicv1pro` / `Active HMD set to huaweiVR` 作为成功标志，
+命中即结束等待并输出「SteamVR 已生效」。这只是报告层问题，不影响实际启动。
+
+## 十、共享内存保活是否需要单独集成
+
+**不需要再加一层，它已经在两条启动路径里了**，但要理解各自的持有方式：
+
+| 路径 | 谁在持有 | 生命周期 |
+| --- | --- | --- |
+| GUI `VrGlassLauncher.exe` | 进程内静态字段 `_noloMap` | 界面开着就一直持有；关闭时 `StopRelatedServices()` 停 SteamVR 后一并 `ReleaseNoloSharedMemory()` |
+| CLI `VrGlassOneClick.exe` | 派生隐藏子进程 `VrGlassOneClick-nolo-holder.exe --hold-nolo` | 主进程退出后继续持有 |
+| 驱动自己 | `MapViewOfFile` 的视图 | Init 成功后驱动自己的视图也会挂住这段 section，所以映射不会因为持有者退出而立刻消失 |
+
+因此「临时 python 保活」只是逆向阶段的验证手段，**不需要进产品**。
+
+本次顺手修掉的两个实现缺陷：
+
+1. **临时副本被旧持有者锁住**：`File.Copy(exe, holder)` 在上一轮 holder 还活着时抛异常，
+   被 `catch {}` 吞掉后会用旧的 `%TEMP%` 副本启动。旧副本可能不支持 `--hold-nolo`，
+   于是被当成一次完整 3DoF 启动（重复拉起整套环境）。现在先 `StopNoloHolder()` 再复制，
+   复制失败则直接用正式 exe，不再启动未知版本的旧副本。
+2. **持有者写死 180 秒**：SteamVR 慢启动时可能提前释放。现在改为先等 `vrserver` 出现（最多 120 秒），
+   再跟随 `vrserver` 进程存活（最长 30 分钟），`vrserver` 退出即释放。
+
+`VrGlassOneClick-nolo-holder` 已加入 GUI/CLI 的统一进程清理名单，切换模式时会一起收掉。
+
+## 十一、遗留事项
+
+1. 本机 `csc.exe` 被安全策略拦截，exe 只能由 GitHub Actions 构建；仓库内的 exe 以 Release 产物为准。
 2. 已手工打过补丁的 `driver_huaweicv1pro.dll` 可直接使用；重新分发未打补丁的驱动时，依赖启动器运行时自动打补丁。
 3. NVIDIA 机器上补丁为无害跳过（原逻辑首次即成功），不需要做条件判断。
