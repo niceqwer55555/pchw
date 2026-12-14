@@ -61,6 +61,7 @@ jobs:
 
       - name: 安装 MinGW-w64（编译投屏程序 HwVRDesktop）
         uses: msys2/setup-msys2@v2
+        id: msys2
         with:
           msystem: MINGW64
           update: false
@@ -72,12 +73,16 @@ jobs:
         run: |
           python --version
           zig version
-          & "C:\msys64\mingw64\bin\g++.exe" --version | Select-Object -First 1
+          $gpp = Join-Path "${{ steps.msys2.outputs.msys2-location }}" "mingw64\bin\g++.exe"
+          if (-not (Test-Path $gpp)) { $gpp = (Get-ChildItem "${{ steps.msys2.outputs.msys2-location }}" -Recurse -Filter g++.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
+          if (-not (Test-Path $gpp)) { throw "未找到 MinGW g++（MSYS2: ${{ steps.msys2.outputs.msys2-location }}）" }
+          & $gpp --version | Select-Object -First 1
 
       - name: 编译投屏程序 HwVRDesktop（MinGW-w64 静态链接）
         shell: pwsh
         run: |
-          $gpp = "C:\msys64\mingw64\bin\g++.exe"
+          $gpp = Join-Path "${{ steps.msys2.outputs.msys2-location }}" "mingw64\bin\g++.exe"
+          if (-not (Test-Path $gpp)) { $gpp = (Get-ChildItem "${{ steps.msys2.outputs.msys2-location }}" -Recurse -Filter g++.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
           if (-not (Test-Path $gpp)) { throw "未找到 MinGW g++: $gpp" }
           $srcRoot = (Resolve-Path "..").Path
           $dm = Join-Path $srcRoot "desktop-mode"
