@@ -258,7 +258,7 @@ jobs:
           ── 模式专属设置窗口（切换模式时自动只显示该模式的设置区）──
           [3DoF] CF20 手柄配对面板：扫描/选手别/连接/模拟模式/回正/双手柄
           [6DoF] 手柄姿态微调（左右手旋转/平移，写 pose.ini + 基准重算渲染模型 JSON）
-                 + 可勾选「6DoF 使用自定义 SteamVR 目录」，为逆向 huaweiVR 驱动指定特定版本 SteamVR
+                 + 6DoF 专用 SteamVR 目录（该模式隐藏通用目录，只在此处指定），为逆向 huaweiVR 驱动指定特定版本 SteamVR
           [投屏] 投屏设置：投影屏幕多选管理、距离/大小/曲面/透明度/亮度、背景(含双目透视)、3D、跟随
 
           ── 使用方法 ──
@@ -282,11 +282,39 @@ jobs:
           "zip=$zip" >> $env:GITHUB_OUTPUT
           Get-Item (Join-Path $repoRoot $zip) | Select-Object FullName, Length
 
+      - name: 打包当前源代码（与程序包一同上传）
+        id: source_pack
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.stamp.outputs.tag }}"
+          $repoRoot = (Resolve-Path "..").Path
+          $srcStage = Join-Path $repoRoot "pchw-source-$tag"
+          New-Item -ItemType Directory -Force -Path $srcStage | Out-Null
+          # 用 git ls-files 导出已跟踪源码，排除二进制/产物扩展名，保留目录结构
+          Push-Location $repoRoot
+          $excludes = @('.exe','.dll','.zip','.7z','.001','.pdb','.obj','.o','.pyc','.png','.jpg','.jpeg')
+          git ls-files -z | ForEach-Object {
+            $rel = $_
+            if ([string]::IsNullOrEmpty($rel)) { return }
+            $ext = [IO.Path]::GetExtension($rel).ToLowerInvariant()
+            if ($excludes -contains $ext) { return }
+            if ($rel -like '.github/workflows/*.zip') { return }
+            $dst = Join-Path $srcStage $rel
+            $dir = Split-Path -Parent $dst
+            if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+            Copy-Item -LiteralPath (Join-Path $repoRoot $rel) -Destination $dst -Force
+          }
+          Pop-Location
+          $srcZip = "pchw-source-$tag.zip"
+          Compress-Archive -Path $srcStage -DestinationPath (Join-Path $repoRoot $srcZip) -Force
+          "zip=$srcZip" >> $env:GITHUB_OUTPUT
+          Get-Item (Join-Path $repoRoot $srcZip) | Select-Object FullName, Length
+
       - name: 创建 Release 并上传程序包
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.stamp.outputs.tag }}
-          name: VrGlassLite 三模式启动器 ${{ steps.stamp.outputs.tag }}
+          name: VrGlassLite 三模式启动器 ${{ steps.stamp.outputs.tag }}（含源码）
           body: |
             ## VrGlassLite 启动器（3DoF / 6DoF / 投屏 三模块，可随时切换）
 
@@ -299,7 +327,10 @@ jobs:
             - **命令行**：`VrGlassOneClick.exe --mode 3dof|6dof|cast` 直接按模块启动，加载项随模式切换
 
             下载 `VrGlassLite-*.zip`，按包内 `README-安装说明.txt` 覆盖到你的 VrGlassLite 目录即可。
+            同 Release 附 `pchw-source-*.zip` 为当前源代码（排除二进制产物），方便二次开发。
 
             > 编译环境：Windows；启动器 = .NET Framework csc (x86)；驱动 = Zig 0.15.2 (x86_64 msvc)；投屏 = MinGW-w64 (x64 静态)。
-          files: ${{ steps.pack.outputs.zip }}
+          files: |
+            ${{ steps.pack.outputs.zip }}
+            ${{ steps.source_pack.outputs.zip }}
           fail_on_unmatched_files: true

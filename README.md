@@ -22,8 +22,8 @@
 
 | 模式 | 专属设置窗口 |
 | --- | --- |
-| **3DoF** | CF20 手柄面板：蓝牙扫描 / 映射左右手 / 连接 / 模拟模式 / 回正 / 双手柄 |
-| **6DoF** | ① 手柄姿态微调：左右手各一套旋转（±45°）+ 平移（±150mm），写入 `pose.ini`，以 `pose_baseline\` 基准重算渲染模型 JSON（参考 HwVRGlassLite 的 `pose.h`），可勾选应用后自动重启 SteamVR；② **自定义 SteamVR 目录**：逆向 huaweiVR 驱动常需特定版本 SteamVR，勾选后可单独指定（驱动登记、`steamvr.vrsettings` 加载项、启动均走该目录） |
+| **3DoF** | CF20 手柄面板：蓝牙扫描 / 映射左右手 / 连接 / 模拟模式 / 回正 / 双手柄 / **左右手绑定状态显示**（名称 + 地址 + 连接状态，一眼看清哪只手柄绑到哪只手） |
+| **6DoF** | ① 手柄姿态微调：左右手各一套旋转（±45°）+ 平移（±150mm），写入 `pose.ini`，以 `pose_baseline\` 基准重算渲染模型 JSON（参考 HwVRGlassLite 的 `pose.h`），可勾选应用后自动重启 SteamVR；② **6DoF 专用 SteamVR 目录**：逆向 huaweiVR 驱动常需特定版本 SteamVR，6DoF 模式隐藏通用目录、只在此处指定（驱动登记、`steamvr.vrsettings` 加载项、启动均走该目录） |
 | **投屏** | 投屏设置：投影屏幕多屏管理（自动过滤眼镜屏）、距离 / 大小 / 曲面 / 透明度 / 背景亮度、背景模式（含双目摄像头透视）、3D 模式、跟随头动；写入 `desktop_mode.ini`，投屏程序 0.6s 内热重载（参考 HwVRGlassLite 的 `deskpanel.h`） |
 
 - 6DoF 自定义 SteamVR 在配置文件里对应 `SteamVr6Dof` 与 `UseCustomVr6Dof` 字段；命令行版用 `--steamvr-dir DIR` 指定。

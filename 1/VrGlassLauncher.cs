@@ -160,6 +160,8 @@ internal sealed partial class MainForm : Form
     ComboBox cboCf20Devices, cboCf20Hand, cboCf20Mode;
     Button btnCf20Scan, btnCf20Connect, btnCf20Recenter;
     Label lblCfPairStatus;
+    Label lblBindLeft, lblBindRight;   // 左右手绑定状态显示
+    static readonly string[] _cf20LinkState = { "未连接", "未连接" }; // 0=右手 1=左手
     static Cf20Controller _cf20;
     static MainForm _ui;
     TextBox txtLog;
@@ -282,7 +284,7 @@ internal sealed partial class MainForm : Form
         // --- CF20 控制器（纯 C# 蓝牙，配对面板内嵌，已脱离 Python 工具） ---
         var grpPeri = new GroupBox();
         grpPeri.Text = "3. CF20 手柄（内置蓝牙配对，无需外部工具；6DoF 模式一律使用华为原生手柄，本组不参与）";
-        grpPeri.SetBounds(12, 452, 856, 250);
+        grpPeri.SetBounds(12, 452, 856, 285);
         Controls.Add(grpPeri);
         _grpPeri = grpPeri;
 
@@ -364,16 +366,34 @@ internal sealed partial class MainForm : Form
         btnCf20Now.Click += delegate { StartCf20Now(); };
         grpPeri.Controls.Add(btnCf20Now);
 
+        // 左右手绑定状态（一眼看清哪只手柄映射到左手/右手、是否连接）
+        var lblBindTitle = new Label();
+        lblBindTitle.Text = "当前绑定状态：";
+        lblBindTitle.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
+        lblBindTitle.SetBounds(22, 126, 120, 20);
+        grpPeri.Controls.Add(lblBindTitle);
+        lblBindLeft = new Label();
+        lblBindLeft.Text = "左手：未绑定";
+        lblBindLeft.ForeColor = Color.DimGray;
+        lblBindLeft.SetBounds(140, 126, 694, 20);
+        grpPeri.Controls.Add(lblBindLeft);
+        lblBindRight = new Label();
+        lblBindRight.Text = "右手：未绑定";
+        lblBindRight.ForeColor = Color.DimGray;
+        lblBindRight.SetBounds(140, 148, 694, 20);
+        grpPeri.Controls.Add(lblBindRight);
+        RefreshCf20BindingStatus();
+
         lblCfPairStatus = new Label();
         lblCfPairStatus.Text = "未扫描。首次使用：按一下手柄唤醒 → 扫描 → 选设备 → 选映射手 → 连接。";
         lblCfPairStatus.ForeColor = Color.DimGray;
-        lblCfPairStatus.SetBounds(22, 128, 812, 22);
+        lblCfPairStatus.SetBounds(22, 174, 812, 22);
         grpPeri.Controls.Add(lblCfPairStatus);
 
         var lblCfHint2 = new Label();
         lblCfHint2.Text = "连接一次后手柄会被记住，下次勾「连接时自动连接」即可自动重连。Vive 模式供 SteamVR 双手柄；Xbox/飞鼠/触摸板为附加键鼠模式。漂移时按「回正」复位。";
         lblCfHint2.ForeColor = Color.DimGray;
-        lblCfHint2.SetBounds(22, 152, 812, 32);
+        lblCfHint2.SetBounds(22, 198, 812, 32);
         grpPeri.Controls.Add(lblCfHint2);
 
         // --- 选项 ---
@@ -1638,6 +1658,7 @@ internal sealed partial class MainForm : Form
         _cf20.SetMode((Cf20Settings.Mode)cboCf20Mode.SelectedIndex);
         _cf20.AutoConnect(dual);
         RefreshDevices();
+        RefreshCf20BindingStatus();
     }
 
     void SetBusy(bool busy)
@@ -1696,10 +1717,41 @@ internal sealed partial class MainForm : Form
         {
             f.BeginInvoke(new Action(delegate
             {
+                if (hand == 0 || hand == 1)
+                    _cf20LinkState[hand] = (state == "connected") ? "已连接" : "未连接";
                 f.lblCfPairStatus.Text = (hand == 1 ? "左手" : "右手") + "：" + text;
+                f.RefreshCf20BindingStatus();
             }));
         }
         catch { }
+    }
+
+    // 刷新「左手/右手绑定状态」：从 hands.json 读手别映射、names.json 读名称，结合连接状态显示
+    void RefreshCf20BindingStatus()
+    {
+        if (lblBindLeft == null || lblBindRight == null) return;
+        try
+        {
+            var hands = Cf20Settings.ReadHands();   // 地址 -> 手别(0右 1左)
+            var names = Cf20Settings.ReadNames();   // 地址 -> 显示名
+            string left = "未绑定", right = "未绑定";
+            foreach (var kv in hands)
+            {
+                string nm;
+                string addr = kv.Key;
+                string shortAddr = addr.Length > 8 ? addr.Substring(addr.Length - 8) : addr;
+                nm = names.ContainsKey(addr) && names[addr].Length > 0 ? names[addr] : "CF20";
+                string entry = nm + " [" + shortAddr + "]";
+                if (kv.Value == 1) left = entry; else right = entry;
+            }
+            lblBindLeft.Text = "左手：" + left + "（" + _cf20LinkState[1] + "）";
+            lblBindRight.Text = "右手：" + right + "（" + _cf20LinkState[0] + "）";
+        }
+        catch
+        {
+            lblBindLeft.Text = "左手：读取失败";
+            lblBindRight.Text = "右手：读取失败";
+        }
     }
 
     sealed class Cf20DeviceItem
@@ -1727,7 +1779,9 @@ internal sealed partial class MainForm : Form
         int hand = cboCf20Hand.SelectedIndex; // 0=右手 1=左手
         _cf20.Connect(item.Device, hand);
         _cf20.SaveHandAssignment(item.Device.Address, hand);
+        Cf20Settings.SaveName(item.Device.Address, item.Device.Name);
         lblCfPairStatus.Text = "正在连接 " + item.Device.Name + " → " + (hand == 1 ? "左手" : "右手") + "…";
+        RefreshCf20BindingStatus();
     }
 
     void BrowseFolderInto(ComboBox target, string desc)

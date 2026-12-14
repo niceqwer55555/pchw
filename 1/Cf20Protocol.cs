@@ -213,6 +213,7 @@ internal static class Cf20Settings
     static string SettingsPath { get { return Path.Combine(AppDataDir(), "CF20Controller", "settings.json"); } }
     static string HandsPath { get { return Path.Combine(AppDataDir(), "CF20Controller", "hands.json"); } }
     static string HistoryPath { get { return Path.Combine(AppDataDir(), "CF20Controller", "controllers.json"); } }
+    static string NamesPath { get { return Path.Combine(AppDataDir(), "CF20Controller", "names.json"); } }
 
     static string AppDataDir()
     {
@@ -285,6 +286,39 @@ internal static class Cf20Settings
             body["enabled"] = true;
             body["addresses"] = known.ToArray();
             File.WriteAllText(HistoryPath, new JavaScriptSerializer().Serialize(body), new UTF8Encoding(false));
+        }
+        catch { }
+    }
+
+    // 记住设备显示名（扫描到的 BLE 名称），供 UI 显示「左手/右手具体绑了哪只手柄」
+    internal static Dictionary<string, string> ReadNames()
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var d = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(NamesPath)) as Dictionary<string, object>;
+            object no;
+            if (d == null || !d.TryGetValue("names", out no)) return result;
+            var names = no as Dictionary<string, object>;
+            if (names == null) return result;
+            foreach (var kv in names) result[kv.Key] = Convert.ToString(kv.Value);
+        }
+        catch { }
+        return result;
+    }
+
+    internal static void SaveName(string address, string name)
+    {
+        if (string.IsNullOrEmpty(address) || string.IsNullOrEmpty(name)) return;
+        try
+        {
+            var names = ReadNames();
+            names[address.ToUpperInvariant()] = name;
+            string dir = Path.GetDirectoryName(NamesPath);
+            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            var body = new Dictionary<string, object>();
+            body["names"] = names;
+            File.WriteAllText(NamesPath, new JavaScriptSerializer().Serialize(body), new UTF8Encoding(false));
         }
         catch { }
     }

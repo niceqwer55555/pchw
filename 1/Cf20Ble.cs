@@ -96,6 +96,9 @@ internal sealed class Cf20Ble
             if (ra != rb) return ra.CompareTo(rb);
             return b.Rssi.CompareTo(a.Rssi);
         });
+        // 记住扫描到的设备名，供「左右手绑定状态」显示具体手柄
+        foreach (var d in list)
+            if (d.Recognized && d.Name != "未命名 BLE 设备") Cf20Settings.SaveName(d.Address, d.Name);
         if (list.Count > 0) _onDevices(list);
         int matches = list.Count(d => d.Recognized);
         _onLink("idle", matches > 0
@@ -131,6 +134,8 @@ internal sealed class Cf20Ble
                 });
             _connected = true;
             Cf20Settings.Remember(dev.Address);
+            if (!string.IsNullOrEmpty(dev.Name) && dev.Name != "未命名 BLE 设备" && dev.Name != "已配对 CF20")
+                Cf20Settings.SaveName(dev.Address, dev.Name);
             _onLink("connected", "蓝牙已连接，等待 CF20 数据（按一下手柄唤醒）");
         }
         catch (Exception ex)
