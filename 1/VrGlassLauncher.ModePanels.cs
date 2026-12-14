@@ -53,9 +53,8 @@ internal sealed partial class MainForm
     Button btnPoseApply, btnPoseZero, btnPoseOpenDir;
     Label lblPoseStatus;
 
-    // ---- 6DoF 自定义 SteamVR 控件 ----
+    // ---- 6DoF 专用 SteamVR 控件（6DoF 模式下唯一 SteamVR 目录入口）----
     ComboBox cboSteamVr6Dof;
-    CheckBox chkUseCustomVr6Dof;
     Button btnBrowseVr6Dof;
 
     // ================= 构建三模式专属设置面板 =================
@@ -149,20 +148,18 @@ internal sealed partial class MainForm
         grp6DofSettings.SetBounds(X, Y, W, H);
         Controls.Add(grp6DofSettings);
 
-        // — 自定义 SteamVR 目录 —
-        chkUseCustomVr6Dof = new CheckBox();
-        chkUseCustomVr6Dof.Text = "6DoF 使用自定义 SteamVR 目录（逆向 huaweiVR 驱动常需特定版本；不选则用通用目录）";
-        chkUseCustomVr6Dof.Checked = false;
-        chkUseCustomVr6Dof.SetBounds(22, 24, 800, 22);
-        grp6DofSettings.Controls.Add(chkUseCustomVr6Dof);
-        AddLabel(grp6DofSettings, "SteamVR 目录：", 40, 54, 100, 20);
+        // — 6DoF 专用 SteamVR 目录（此模式下唯一入口，通用目录已隐藏）—
+        var lblVr6Hint = new Label();
+        lblVr6Hint.Text = "SteamVR 目录（6DoF 专用，逆向 huaweiVR 驱动常需特定版本）：";
+        lblVr6Hint.SetBounds(22, 22, 800, 20);
+        grp6DofSettings.Controls.Add(lblVr6Hint);
         cboSteamVr6Dof = new ComboBox();
         cboSteamVr6Dof.DropDownStyle = ComboBoxStyle.DropDown;
-        cboSteamVr6Dof.SetBounds(146, 51, 590, 24);
+        cboSteamVr6Dof.SetBounds(22, 46, 714, 24);
         grp6DofSettings.Controls.Add(cboSteamVr6Dof);
         btnBrowseVr6Dof = new Button();
         btnBrowseVr6Dof.Text = "浏览…";
-        btnBrowseVr6Dof.SetBounds(744, 50, 92, 26);
+        btnBrowseVr6Dof.SetBounds(744, 45, 92, 26);
         btnBrowseVr6Dof.Click += delegate { BrowseFolderInto(cboSteamVr6Dof, "选择 6DoF 专用 SteamVR 目录（包含 bin\\win64\\vrmonitor.exe）"); };
         grp6DofSettings.Controls.Add(btnBrowseVr6Dof);
 
@@ -230,11 +227,11 @@ internal sealed partial class MainForm
         if (grpCastSettings != null) grpCastSettings.Visible = isCast;
         if (grp6DofSettings != null) grp6DofSettings.Visible = is6;
         if (_grpPeri != null) _grpPeri.Visible = is3;
-        // SteamVR 组：投屏模式不启动 SteamVR，隐藏；3DoF/6DoF 显示
+        // SteamVR 组：仅 3DoF 显示（用通用目录）；6DoF 用面板内专用目录、投屏不启动 SteamVR，均隐藏
         if (grpVrRef != null)
         {
-            grpVrRef.Visible = !isCast;
-            grpVrRef.Enabled = !isCast;
+            grpVrRef.Visible = is3;
+            grpVrRef.Enabled = is3;
         }
         // 显示选项组：投屏模式可用（眼镜屏分辨率），保留
         if (isCast) RefreshCastMonitors();
@@ -747,16 +744,18 @@ internal sealed partial class MainForm
         else if (cboSteamVr6Dof.Items.Count > 0) cboSteamVr6Dof.SelectedIndex = 0;
     }
 
-    // 按模式选出实际使用的 SteamVR 目录：6DoF 且启用自定义时用专用目录
+    // 按模式选出实际使用的 SteamVR 目录：6DoF 始终用面板里的专用目录（该模式已隐藏通用组）
     string PickSteamVrForMode(int mode, string generalVr)
     {
-        bool use6 = mode == MODE_6DOF && chkUseCustomVr6Dof != null && chkUseCustomVr6Dof.Checked &&
-                    cboSteamVr6Dof != null && !string.IsNullOrEmpty(cboSteamVr6Dof.Text.Trim());
-        if (use6)
+        if (mode == MODE_6DOF && cboSteamVr6Dof != null)
         {
             string dir = cboSteamVr6Dof.Text.Trim().TrimEnd('\\');
-            Log("[SteamVR] 6DoF 使用自定义目录：" + dir);
-            return dir;
+            if (dir.Length > 0)
+            {
+                Log("[SteamVR] 6DoF 使用专用目录：" + dir);
+                return dir;
+            }
+            Log("[SteamVR] 6DoF 专用目录为空，回落到自动探测");
         }
         return generalVr;
     }

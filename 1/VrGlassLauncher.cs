@@ -638,7 +638,6 @@ internal sealed partial class MainForm : Form
 
         FillSteamVrCombo(c.SteamVr);
         FillSteamVr6DofCombo(c.SteamVr6Dof);
-        chkUseCustomVr6Dof.Checked = c.UseCustomVr6Dof;
         chkStartCf20.Checked = c.StartCf20;
         chkCf20Dual.Checked = c.Cf20Dual;
         chkStartSteamVr.Checked = c.StartSteamVr;
@@ -657,7 +656,7 @@ internal sealed partial class MainForm : Form
             var c = new Config();
             c.SteamVr = cboSteamVr.Text.Trim();
             c.SteamVr6Dof = cboSteamVr6Dof != null ? cboSteamVr6Dof.Text.Trim() : "";
-            c.UseCustomVr6Dof = chkUseCustomVr6Dof != null && chkUseCustomVr6Dof.Checked;
+            c.UseCustomVr6Dof = true; // 6DoF 始终使用专用目录（通用组在该模式已隐藏）
             c.Nolo = NoloRoot;
             c.Cf20 = _cf20Exe;
             c.StartCf20 = chkStartCf20.Checked;
@@ -810,8 +809,8 @@ internal sealed partial class MainForm : Form
             NoloRoot = ValidNolo(c.Nolo) ? c.Nolo.TrimEnd('\\') : DetectNoloRoot();
 
             int mode = c.Mode;
-            // 6DoF 用其独立 SteamVR 目录（若启用自定义），否则用通用目录
-            bool use6 = c.UseCustomVr6Dof && mode == MODE_6DOF &&
+            // 6DoF 始终用其专用 SteamVR 目录（该模式无通用目录入口），否则用通用目录
+            bool use6 = mode == MODE_6DOF &&
                         !string.IsNullOrEmpty(c.SteamVr6Dof) && Directory.Exists(c.SteamVr6Dof);
             string vrSel = use6 ? c.SteamVr6Dof : c.SteamVr;
             string vr = (!string.IsNullOrEmpty(vrSel) && Directory.Exists(vrSel)) ? vrSel.TrimEnd('\\') : "";
