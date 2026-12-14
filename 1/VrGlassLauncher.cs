@@ -118,7 +118,7 @@ internal sealed class MainForm : Form
     ListView lvDevices;
     ComboBox cboSteamVr, cboResMode;
     static string _cf20Exe = "";
-    CheckBox chkStartCf20, chkCf20Dual, chkStartSteamVr, chkSetDisplay, chkMove;
+    CheckBox chkStartCf20, chkCf20Dual, chkStartSteamVr, chkAutoAddons, chkSetDisplay, chkMove;
     Button btnConnect, btnCheck, btnRefresh, btnBrowseVr, btnCf20Now;
     TextBox txtLog;
     Label lblStatus;
@@ -192,6 +192,12 @@ internal sealed class MainForm : Form
         chkStartSteamVr.Checked = true;
         chkStartSteamVr.SetBounds(104, 54, 340, 22);
         grpVr.Controls.Add(chkStartSteamVr);
+
+        chkAutoAddons = new CheckBox();
+        chkAutoAddons.Text = "自动管理加载项（连接时启用驱动，退出时禁用）";
+        chkAutoAddons.Checked = true;
+        chkAutoAddons.SetBounds(456, 54, 390, 22);
+        grpVr.Controls.Add(chkAutoAddons);
 
         var lblVrHint = new Label();
         lblVrHint.Text = "启动方式：直接运行所选目录下的 bin\\win64\\vrmonitor.exe，找不到时回落到 steam://rungameid/250820";
@@ -302,9 +308,23 @@ internal sealed class MainForm : Form
 
         FormClosing += delegate
         {
+            // 记住本次连接是否启用了自动管理，供退出时对称禁用
+            bool autoAddons = ReadConfig().AutoManageAddons;
             SaveConfig();
-            // 关闭启动器时一并收尾：结束 SteamVR / 追踪 / 手柄服务，再释放伪造的共享内存
+            // 关闭启动器时一并收尾：先停 SteamVR 再禁用加载项（否则 SteamVR 退出会写回覆盖），
+            // 然后结束追踪 / 手柄服务，释放伪造的共享内存。
             StopRelatedServices();
+            if (autoAddons)
+            {
+                var lines = new List<string>();
+                SetAddonsEnabled(false, delegate(string s) { lines.Add(s); });
+                try
+                {
+                    string f = Path.Combine(Path.GetTempPath(), "vrglass_addons.log");
+                    File.WriteAllText(f, string.Join("\r\n", lines.ToArray()), new UTF8Encoding(false));
+                }
+                catch { }
+            }
             ReleaseNoloSharedMemory();
         };
     }
@@ -316,6 +336,7 @@ internal sealed class MainForm : Form
         {
             StartCf20 = false;
             StartSteamVr = true;
+            AutoManageAddons = true;
             SetDisplay = true;
             MoveDisplay = true;
             StandingHeight = 1.70;
@@ -328,6 +349,9 @@ internal sealed class MainForm : Form
         // 需要两名物理 CF20 手柄；原生 cf20vive 驱动会据此注册左右两个 Vive 控制器。
         public bool Cf20Dual { get; set; }
         public bool StartSteamVr { get; set; }
+        // 自动管理 SteamVR 加载项：连接时把 huaweicv1pro/cf20vive 的 enable 置 true，
+        // 退出启动器时置 false，避免驱动常驻占用（SteamVR 加进程里始终加载）。
+        public bool AutoManageAddons { get; set; }
         public bool SetDisplay { get; set; }
         public bool MoveDisplay { get; set; }
         // 分辨率策略：0=自适应(自动挑最优)、1=强制 3200x1600@90、2=强制 1920x1080@60
@@ -395,6 +419,7 @@ internal sealed class MainForm : Form
         chkStartCf20.Checked = c.StartCf20;
         chkCf20Dual.Checked = c.Cf20Dual;
         chkStartSteamVr.Checked = c.StartSteamVr;
+        chkAutoAddons.Checked = c.AutoManageAddons;
         chkSetDisplay.Checked = c.SetDisplay;
         chkMove.Checked = c.MoveDisplay;
         cboResMode.SelectedIndex = (c.ResMode >= 0 && c.ResMode < cboResMode.Items.Count) ? c.ResMode : 0;
@@ -411,6 +436,7 @@ internal sealed class MainForm : Form
             c.StartCf20 = chkStartCf20.Checked;
             c.Cf20Dual = chkCf20Dual.Checked;
             c.StartSteamVr = chkStartSteamVr.Checked;
+            c.AutoManageAddons = chkAutoAddons.Checked;
             c.SetDisplay = chkSetDisplay.Checked;
             c.MoveDisplay = chkMove.Checked;
             c.ResMode = cboResMode.SelectedIndex >= 0 ? cboResMode.SelectedIndex : 0;
@@ -576,6 +602,12 @@ internal sealed class MainForm : Form
                 int guard = 0;
                 while (ProcAlive("vrserver") && guard++ < 720) Thread.Sleep(5000);
             }
+            // SteamVR 已退出，对称禁用本方案加载项
+            if (c.AutoManageAddons)
+            {
+                SetAddonsEnabled(false, log);
+                File.WriteAllText(outFile, string.Join("\r\n", lines.ToArray()), new UTF8Encoding(false));
+            }
             return;
         }
         catch (Exception e) { lines.Add("异常: " + e.Message); }
@@ -631,6 +663,10 @@ internal sealed class MainForm : Form
                 }
                 PruneStaleExternalDrivers(reg, NoloDriverDir, Cf20DriverDir(cf), log);
             }
+
+            // 加载项自动管理：驱动登记后、SteamVR 启动前，把本方案驱动 enable=true
+            if (ReadConfig().AutoManageAddons) SetAddonsEnabled(true, log);
+            else log("    自动管理加载项已关闭，跳过启用");
 
             log("[5/6] 外设与追踪服务");
             if (doCf) StartCf20(cf, log, dual); else log("    已跳过 CF20 启动");
@@ -1709,6 +1745,60 @@ internal sealed class MainForm : Form
             if (File.Exists(p)) return p;
         }
         return null;
+    }
+
+    // SteamVR 加载项（Add-on）自动管理：
+    // 驱动是否加载由全局 steamvr.vrsettings 里的 "driver_<manifest名>".enable 决定，
+    // 会覆盖驱动自带 default.vrsettings 的默认值。这里在“连接”时把本方案的三个
+    // 加载项置为启用，在“退出启动器”时置为禁用，让它们跟随启动器生命周期，
+    // 不常驻占用（否则不玩 VR 时 vrserver 也会一直加载头显/手柄驱动）。
+    static readonly string[] ManagedAddons = { "driver_huaweicv1pro", "driver_cf20vive" };
+
+    static void SetAddonsEnabled(bool enable, Action<string> log)
+    {
+        string settings = FindSteamVrSettings();
+        if (settings == null || !File.Exists(settings))
+        {
+            log("    未找到 steamvr.vrsettings，跳过加载项" + (enable ? "启用" : "禁用"));
+            return;
+        }
+        // SteamVR 运行中写文件会被其退出时的写回覆盖；跳过并提示。
+        if (ProcAlive("vrserver"))
+        {
+            log("    SteamVR 正在运行，跳过加载项" + (enable ? "启用" : "禁用") + "（退出 SteamVR 后再生效）");
+            return;
+        }
+        try
+        {
+            var ser = new JavaScriptSerializer();
+            var d = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(settings));
+            if (d == null) d = new Dictionary<string, object>();
+            var changed = new List<string>();
+            foreach (string g in ManagedAddons)
+            {
+                object groupObj;
+                var sub = d.TryGetValue(g, out groupObj) ? groupObj as Dictionary<string, object> : null;
+                if (sub == null) { sub = new Dictionary<string, object>(); d[g] = sub; }
+                object cur;
+                bool isOn = sub.TryGetValue("enable", out cur) && cur is bool && (bool)cur;
+                if (isOn != enable)
+                {
+                    sub["enable"] = enable;
+                    changed.Add(g);
+                }
+            }
+            if (changed.Count == 0)
+            {
+                log("    加载项已是" + (enable ? "启用" : "禁用") + "状态（无需改动）");
+                return;
+            }
+            // 首次改写前备份一份原始配置，便于回滚。
+            string bak = settings + ".vrglass.bak";
+            try { if (!File.Exists(bak)) File.Copy(settings, bak, true); } catch { }
+            File.WriteAllText(settings, ser.Serialize(d), new UTF8Encoding(false));
+            log("    加载项已" + (enable ? "启用" : "禁用") + ": " + string.Join(", ", changed.ToArray()));
+        }
+        catch (Exception e) { log("    加载项" + (enable ? "启用" : "禁用") + "失败: " + e.Message); }
     }
 
     // SteamVR 崩溃后会把驱动标记为 blocked_by_safe_mode，导致驱动不再加载
