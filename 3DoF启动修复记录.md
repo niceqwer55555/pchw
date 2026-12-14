@@ -207,3 +207,25 @@ huaweicv1pro 已进入 Init 但 30 秒未完成：检查眼镜 USB-C 握手 / NO
 1. 本机 `csc.exe` 被安全策略拦截，exe 只能由 GitHub Actions 构建；仓库内的 exe 以 Release 产物为准。
 2. 已手工打过补丁的 `driver_huaweicv1pro.dll` 可直接使用；重新分发未打补丁的驱动时，依赖启动器运行时自动打补丁。
 3. NVIDIA 机器上补丁为无害跳过（原逻辑首次即成功），不需要做条件判断。
+
+## 十二、三模式六方向切换实测（v3.2.4-fix）
+
+测试版本：CI 构建的 `v3.2.4-fix`（Release 产物解压覆盖仓库根 exe），2026-12-15 07:10–07:18。
+每个方向都是「上一个模式保持运行 → 直接跑下一个模式 CLI」，验证旧进程清理、驱动登记切换、加载项同步。
+
+| 方向 | 旧模式清理 | 驱动登记 / 加载项 | 结果 |
+| --- | --- | --- | --- |
+| 3DoF → 投屏（07:16:59） | vrserver / vrmonitor / vrcompositor / nolo-holder 全部退出 | 加载项全部禁用；外部驱动保留 | 1 秒完成，HwVRDesktop 启动 |
+| 投屏 → 6DoF（07:17:18） | HwVRDesktop 退出 | huaweicv1pro → huaweiVR；启动 HwPCVRAssistant | 本机缺 6DoF 套件（VID_12D1&PID_3A09），报 108（预期） |
+| 6DoF → 3DoF（07:17:45） | HwPCVRAssistant + vrserver 退出 | 清 huaweiVR，登记 huaweicv1pro；加载项切回 | `SteamVR 已生效`，`Active HMD set to huaweicv1pro.disco` |
+| 3DoF → 6DoF（07:18:05） | 3DoF 进程 + holder 退出 | external_drivers = huaweiVR | 同缺套件，报 108（预期） |
+| 6DoF → 投屏（07:18:20） | HwPCVRAssistant / vrserver / vrmonitor 退出 | 加载项全部禁用 | HwVRDesktop 启动 |
+| 投屏 → 3DoF（07:18:26） | HwVRDesktop 退出 | external_drivers = huaweicv1pro | `SteamVR 已生效`，`Active HMD set to huaweicv1pro.disco` |
+
+补充观察：
+
+- 全程 **未启动 NOLO_HOME**（v3.2.4 默认 `--no-nolo`），共享内存由 `VrGlassOneClick-nolo-holder` 提供，3DoF 两次都正常 Ready。
+- 6DoF 侧 `[0]` 阶段会把 `huaweiVR` 写入 safe mode 白名单（输出重复打印了一次，属日志文案小瑕疵，不影响功能）。
+- 驱动在当前仓库状态是已打补丁版，CLI 输出「驱动补丁：NVAPI 无限重试已修补，跳过」。
+
+结论：三模式之间的 6 个切换方向全部通过；旧模式进程（含投屏 HwVRDesktop、6DoF HwPCVRAssistant、3DoF holder）均被可靠清理，驱动登记与加载项随模式正确切换。
