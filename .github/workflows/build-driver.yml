@@ -78,9 +78,17 @@ jobs:
           $srcRoot = (Resolve-Path "..").Path
           $probe = Join-Path $srcRoot "1/BleProbe.cs"
           $out = Join-Path $env:RUNNER_TEMP "BleProbe.exe"
+          # WinRT 类型依赖 .NET Facades（System.Runtime 等）。优先取 4.8 的 Facades 目录。
+          $facades = Get-ChildItem "C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework" -Filter System.Runtime.dll -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'Facades' } | Sort-Object FullName -Descending | Select-Object -First 1
+          $facDir = if ($facades) { Split-Path -Parent $facades.FullName } else { Join-Path $fx "Facades" }
+          Write-Host "facades: $facDir"
+          $facRefs = @()
+          foreach ($f in @("System.Runtime.dll","System.Threading.Tasks.dll","System.Collections.dll","System.Runtime.InteropServices.WindowsRuntime.dll","System.ObjectModel.dll","System.ComponentModel.dll")) {
+            if (Test-Path (Join-Path $facDir $f)) { $facRefs += "/r:$(Join-Path $facDir $f)" }
+          }
           & $csc /nologo /target:exe /out:$out `
             /r:$fx\mscorlib.dll /r:$fx\System.dll /r:$fx\System.Core.dll `
-            /r:$($winmd.FullName) /r:$($wrt.FullName) $probe
+            /r:$($winmd.FullName) /r:$($wrt.FullName) @facRefs $probe
           if ($LASTEXITCODE -ne 0) { throw "WinRT BLE 探针编译失败 (exit $LASTEXITCODE)" }
           Write-Host "WINRT_BLE_PROBE_OK"
 
