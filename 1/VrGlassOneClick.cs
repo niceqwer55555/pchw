@@ -1645,7 +1645,7 @@ internal static class Program
 
     sealed class Options
     {
-        public bool Check, DryRun, NoDisplay, Move, NoNolo, NoSteamVr, Unregister, NoPause, Help, NoElevate;
+        public bool Check, DryRun, NoDisplay, Move, NoSteamVr, Unregister, NoPause, Help, NoElevate;
         // NOLO_HOME 已非必需：启动器自己伪造驱动所需的 ALVR 共享内存并接管驱动登记。
         // 默认不启动；只有显式 --with-nolo 才拉起（兼容需要它做追踪的旧环境）。
         public bool NoNolo = true;
