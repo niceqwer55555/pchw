@@ -122,11 +122,12 @@ internal sealed class Cf20Ble
             var st = await _notify.WriteClientCharacteristicConfigurationDescriptorAsync(
                 GattClientCharacteristicConfigurationDescriptorValue.Notify);
             if (st != GattCommunicationStatus.Success) throw new Exception("订阅输入特征失败：" + st);
-            _device.ConnectionStatusChanged += (s, e) =>
-            {
-                if (e.ConnectionStatus == BluetoothConnectionStatus.Disconnected)
-                    _onLink("idle", "手柄已断开");
-            };
+            _device.ConnectionStatusChanged += new TypedEventHandler<BluetoothLEDevice, object>(
+                delegate(BluetoothLEDevice sender, object args)
+                {
+                    if (_device != null && _device.ConnectionStatus == BluetoothConnectionStatus.Disconnected)
+                        _onLink("idle", "手柄已断开");
+                });
             _connected = true;
             Cf20Settings.Remember(dev.Address);
             _onLink("connected", "蓝牙已连接，等待 CF20 数据（按一下手柄唤醒）");
