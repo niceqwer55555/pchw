@@ -6,16 +6,14 @@ using System.Management;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
+using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
-// HUAWEI VR Glass + NOLO 一键启动器
-// 复刻 NOLO HOME (Nolo_Device.dll / driver_huaweicv1pro.dll) 的启动链路：
-//   1. 检测 VR Glass（显示器 HWV0003 / USB HID VID_12D1&PID_1092）
-//   2. NVIDIA 驱动白名单 nvlddmkm\1641970VRWhiteList = "HWV,*;"（一次性，需重启生效）
-//   3. 把 VR Glass 显示器分辨率固定为 3200x1600@90，并移到 0,-1600（NOLO 的 MoveMonitor）
-//   4. 用 vrpathreg 登记 SteamVR 外部驱动 huaweicv1pro
-//   5. 启动 NOLO_HOME.exe（NOLO 追踪/IMU 使能服务）
-//   6. 拉起 SteamVR
+// HUAWEI VR Glass 三模式一键启动器（命令行）
+//   --mode 3dof ：NOLO huaweicv1pro 头显 + CF20 手柄 + SteamVR（默认）
+//   --mode 6dof ：华为官方 huaweiVR 驱动（SLAM 空间定位 + 原生左右手柄）+ SteamVR
+//   --mode cast ：HwVRDesktop 桌面镜像直出眼镜屏，不启动 SteamVR、禁用全部驱动
+// SteamVR 加载项（driver_huaweicv1pro / driver_cf20vive / driver_huaweiVR）随 --mode 自动切换。
 internal static class Program
 {
     const string GlassMonitorTag = "HWV0003";
@@ -26,11 +24,71 @@ internal static class Program
     const int TargetX = 0;
     const int TargetY = -1600;
 
+    // 运行模块
+    const int MODE_3DOF = 0, MODE_6DOF = 1, MODE_CAST = 2;
+
     static readonly string NoloRoot = @"C:\Program Files (x86)\NOLO HOME";
-    static readonly string NoloDriverDir = Path.Combine(NoloRoot, @"NoloAllDrivers\huaweicv1pro");
+
+    // SteamVR 加载项（各组名与 driver.vrdrivermanifest 的 name 对应）
+    static readonly string[] ManagedAddons = { "driver_huaweicv1pro", "driver_cf20vive", "driver_huaweiVR" };
 
     static bool _admin;
     static int _errors;
+    static string _glassDevice;
+
+    // 启动器/驱动所在目录（随包分发时 driver\ 在 exe 同目录）
+    static string ExeDir
+    {
+        get
+        {
+            try
+            {
+                string d = Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location);
+                return string.IsNullOrEmpty(d) ? AppDomain.CurrentDomain.BaseDirectory : d;
+            }
+            catch { return AppDomain.CurrentDomain.BaseDirectory; }
+        }
+    }
+
+    static string DriverDir3Dof
+    {
+        get
+        {
+            string local = Path.Combine(ExeDir, @"driver\huaweicv1pro");
+            if (Directory.Exists(local)) return local;
+            return Path.Combine(NoloRoot, @"NoloAllDrivers\huaweicv1pro");
+        }
+    }
+
+    static string DriverDir6Dof
+    {
+        get
+        {
+            string local = Path.Combine(ExeDir, @"driver\huaweiVR");
+            return Directory.Exists(local) ? local : null;
+        }
+    }
+
+    static string DriverDirForMode(int mode)
+    {
+        if (mode == MODE_6DOF) return DriverDir6Dof;
+        if (mode == MODE_CAST) return null;
+        return DriverDir3Dof;
+    }
+
+    static string CastExePath
+    {
+        get
+        {
+            string local = Path.Combine(ExeDir, "HwVRDesktop.exe");
+            return File.Exists(local) ? local : null;
+        }
+    }
+
+    static string ModeName(int mode)
+    {
+        return mode == MODE_6DOF ? "6DoF" : (mode == MODE_CAST ? "投屏" : "3DoF");
+    }
 
     static int Main(string[] argv)
     {
@@ -39,13 +97,13 @@ internal static class Program
         if (opt.Help) { PrintUsage(); return 0; }
 
         _admin = IsAdmin();
-        Console.WriteLine("=== HUAWEI VR Glass 一键启动 (NOLO 方案) ===");
+        Console.WriteLine("=== HUAWEI VR Glass 一键启动（" + ModeName(opt.Mode) + " 模式）===");
         Console.WriteLine("管理员权限: " + (_admin ? "是" : "否"));
 
         if (opt.Check)
         {
-            CheckHardware();
-            CheckDrivers();
+            CheckHardware(opt.Mode);
+            CheckDrivers(opt.Mode);
             return _errors == 0 ? 0 : 1;
         }
 
@@ -56,14 +114,28 @@ internal static class Program
             return 0;
         }
 
-        bool glassOk = CheckHardware();
+        bool glassOk = CheckHardware(opt.Mode);
         EnsureNvidiaWhitelist(opt.DryRun);
 
         if (glassOk && !opt.NoDisplay)
             ApplyDisplayMode(opt.DryRun, opt.Move);
 
-        CheckDrivers();
-        RegisterDriver(opt.DryRun, opt.Unregister);
+        // ===== 投屏模式：不启动 SteamVR，禁用全部驱动 =====
+        if (opt.Mode == MODE_CAST)
+        {
+            Console.WriteLine("[4] 投屏模式：同步 SteamVR 加载项（全部禁用）");
+            SetAddonsForMode(MODE_CAST, opt.DryRun);
+            Console.WriteLine("[5] 启动桌面投屏 HwVRDesktop");
+            _errors += StartCast(opt.DryRun);
+            Console.WriteLine();
+            Console.WriteLine(_errors == 0 ? "完成。" : "完成，但有 " + _errors + " 个警告（见上）。");
+            return Pause(opt, _errors == 0 ? 0 : 1);
+        }
+
+        // ===== 3DoF / 6DoF：登记对应外部驱动并切换加载项 =====
+        Console.WriteLine("[4] SteamVR 外部驱动（" + ModeName(opt.Mode) + "）");
+        CheckDrivers(opt.Mode);
+        RegisterDriverForMode(opt.Mode, opt.DryRun, opt.Unregister);
 
         if (opt.Unregister)
         {
@@ -71,7 +143,13 @@ internal static class Program
             return Pause(opt, 0);
         }
 
-        if (!opt.NoNolo)
+        Console.WriteLine("[5] SteamVR 加载项随模式同步");
+        SetAddonsForMode(opt.Mode, opt.DryRun);
+
+        Console.WriteLine("[6] 外设与追踪服务");
+        if (opt.Mode == MODE_6DOF)
+            Console.WriteLine("    6DoF：姿态由 huaweiVR 内置 SLAM（头显双摄 + 原生手柄）提供，跳过 CF20 / NOLO。");
+        else if (!opt.NoNolo)
             StartNoloHome();
 
         if (!opt.NoSteamVr)
@@ -84,7 +162,7 @@ internal static class Program
 
     // ---------------- 步骤 1：硬件检测 ----------------
 
-    static bool CheckHardware()
+    static bool CheckHardware(int mode)
     {
         bool glass = false;
         Console.WriteLine("[1] 检测 VR Glass");
@@ -109,13 +187,20 @@ internal static class Program
         }
         if (!glass) { Console.WriteLine("    未发现 VR Glass 显示器（" + GlassMonitorTag + "）。请检查 USB-C 线是否插好。"); _errors++; }
 
-        bool hid = PnpExists("%VID_12D1&PID_1092%");
-        Console.WriteLine("    HID IMU (VID_12D1&PID_1092): " + (hid ? "OK" : "缺失"));
-        if (!hid) _errors++;
+        if (mode == MODE_6DOF)
+        {
+            bool kit = PnpExists("%VID_12D1&PID_3A09%");
+            Console.WriteLine("    6DoF 套件 (VID_12D1&PID_3A09 Par-CG012): " + (kit ? "OK" : "缺失"));
+            if (!kit) Console.WriteLine("    提示：6DoF 需要双目摄像头追踪套件；缺失时 SLAM 无法定位。");
+        }
+        else if (mode == MODE_3DOF)
+        {
+            bool hid = PnpExists("%VID_12D1&PID_1092%");
+            Console.WriteLine("    HID IMU (VID_12D1&PID_1092): " + (hid ? "OK" : "缺失"));
+            if (!hid) _errors++;
+        }
         return glass;
     }
-
-    static string _glassDevice;
 
     static bool PnpExists(string like)
     {
@@ -247,24 +332,31 @@ internal static class Program
 
     // ---------------- 步骤 4：SteamVR 驱动登记 ----------------
 
-    static void CheckDrivers()
+    static void CheckDrivers(int mode)
     {
-        Console.WriteLine("[4] SteamVR 外部驱动");
         string reg = FindVrPathReg();
         if (reg == null) { Console.WriteLine("    未找到 SteamVR（vrpathreg.exe）。"); _errors++; return; }
         Console.WriteLine("    " + reg);
-        string cfgPath = FindOpenVrPaths();
-        bool ok = cfgPath != null && File.ReadAllText(cfgPath).IndexOf("huaweicv1pro", StringComparison.OrdinalIgnoreCase) >= 0;
-        Console.WriteLine("    huaweicv1pro 已登记: " + (ok ? "是" : "否"));
+        string dir = DriverDirForMode(mode);
+        if (dir == null) { Console.WriteLine("    " + ModeName(mode) + " 模式无需外部驱动登记。"); return; }
+        bool ok = IsDriverListed(dir);
+        Console.WriteLine("    " + Path.GetFileName(dir) + " 已登记: " + (ok ? "是" : "否"));
     }
 
-    static void RegisterDriver(bool dry, bool unregister)
+    static void RegisterDriverForMode(int mode, bool dry, bool unregister)
+    {
+        string dir = DriverDirForMode(mode);
+        if (dir == null) return;
+        RegisterDriver(dir, dry, unregister);
+    }
+
+    static void RegisterDriver(string dir, bool dry, bool unregister)
     {
         string reg = FindVrPathReg();
-        if (reg == null) { Console.WriteLine("[4] 跳过：未找到 SteamVR。"); return; }
-        if (!Directory.Exists(NoloDriverDir)) { Console.WriteLine("[4] 跳过：未找到 " + NoloDriverDir); return; }
+        if (reg == null) { Console.WriteLine("    跳过：未找到 SteamVR。"); return; }
+        if (!Directory.Exists(dir)) { Console.WriteLine("    跳过：未找到 " + dir); _errors++; return; }
 
-        bool registered = IsDriverListed(NoloDriverDir);
+        bool registered = IsDriverListed(dir);
         if (unregister)
         {
             if (!registered) { Console.WriteLine("    未登记，无需移除。"); return; }
@@ -275,7 +367,7 @@ internal static class Program
             return;
         }
 
-        string arg = (unregister ? "removedriver " : "adddriver ") + "\"" + NoloDriverDir.TrimEnd('\\') + "\"";
+        string arg = (unregister ? "removedriver " : "adddriver ") + "\"" + dir.TrimEnd('\\') + "\"";
         if (dry) { Console.WriteLine("    [演练] vrpathreg " + arg); return; }
         var psi = new ProcessStartInfo(reg, arg) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
         try
@@ -362,15 +454,132 @@ internal static class Program
         return null;
     }
 
-    // ---------------- 步骤 5/6：启动进程 ----------------
+    // ---------------- 步骤 5：SteamVR 加载项（Add-on）随模式同步 ----------------
+
+    // 按模式计算每个加载项应处的状态
+    static bool AddonWanted(int mode, string addon)
+    {
+        if (mode == MODE_6DOF) return addon == "driver_huaweiVR";
+        if (mode == MODE_CAST) return false;
+        // 3DoF：头显驱动必开；手柄驱动（CF20）默认开
+        if (addon == "driver_huaweicv1pro") return true;
+        if (addon == "driver_cf20vive") return true;
+        return false;
+    }
+
+    static void SetAddonsForMode(int mode, bool dry)
+    {
+        string settings = FindSteamVrSettings();
+        if (settings == null) { Console.WriteLine("    未找到 steamvr.vrsettings，跳过加载项同步。"); return; }
+        // SteamVR 运行中写文件会被其退出时的写回覆盖；跳过并提示。
+        if (Process.GetProcessesByName("vrserver").Length > 0)
+        {
+            Console.WriteLine("    SteamVR 正在运行，跳过加载项同步（退出 SteamVR 后再生效）。");
+            return;
+        }
+        try
+        {
+            var ser = new JavaScriptSerializer();
+            var d = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(settings));
+            if (d == null) d = new Dictionary<string, object>();
+            var changed = new List<string>();
+            foreach (string g in ManagedAddons)
+            {
+                object groupObj;
+                var sub = d.TryGetValue(g, out groupObj) ? groupObj as Dictionary<string, object> : null;
+                if (sub == null) { sub = new Dictionary<string, object>(); d[g] = sub; }
+                object cur;
+                bool isOn = sub.TryGetValue("enable", out cur) && cur is bool && (bool)cur;
+                bool want = AddonWanted(mode, g);
+                if (isOn != want)
+                {
+                    sub["enable"] = want;
+                    changed.Add(g + "=" + (want ? "开" : "关"));
+                }
+            }
+            if (changed.Count == 0)
+            {
+                Console.WriteLine("    加载项[" + ModeName(mode) + "]已符合（无需改动）。");
+                return;
+            }
+            if (dry)
+            {
+                Console.WriteLine("    [演练] 将同步加载项[" + ModeName(mode) + "]: " + string.Join(", ", changed.ToArray()));
+                return;
+            }
+            // 首次改写前备份一份原始配置，便于回滚。
+            string bak = settings + ".vrglass.bak";
+            try { if (!File.Exists(bak)) File.Copy(settings, bak, true); } catch { }
+            File.WriteAllText(settings, ser.Serialize(d), new UTF8Encoding(false));
+            Console.WriteLine("    加载项[" + ModeName(mode) + "]: " + string.Join(", ", changed.ToArray()));
+        }
+        catch (Exception e) { Console.WriteLine("    加载项同步失败: " + e.Message); }
+    }
+
+    static string FindSteamVrSettings()
+    {
+        foreach (string dir in ReadPathArray("config"))
+        {
+            if (string.IsNullOrEmpty(dir)) continue;
+            string p = Path.Combine(dir, "steamvr.vrsettings");
+            if (File.Exists(p)) return p;
+        }
+        string p2 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"openvr\steamvr.vrsettings");
+        return File.Exists(p2) ? p2 : null;
+    }
+
+    static List<string> ReadPathArray(string key)
+    {
+        var list = new List<string>();
+        string f = FindOpenVrPaths();
+        if (f == null) return list;
+        try
+        {
+            var ser = new JavaScriptSerializer();
+            var d = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(f));
+            object arr;
+            if (d != null && d.TryGetValue(key, out arr) && arr is object[])
+                foreach (object o in (object[])arr)
+                {
+                    string s = o as string;
+                    if (!string.IsNullOrEmpty(s)) list.Add(s);
+                }
+        }
+        catch { }
+        return list;
+    }
+
+    // ---------------- 投屏模块：启动 HwVRDesktop ----------------
+
+    static int StartCast(bool dry)
+    {
+        string exe = CastExePath;
+        if (exe == null) { Console.WriteLine("    未找到 HwVRDesktop.exe（应与启动器同目录）。"); return 1; }
+        if (Process.GetProcessesByName("HwVRDesktop").Length > 0)
+        {
+            Console.WriteLine("    HwVRDesktop 已在运行，不重复启动。");
+            return 0;
+        }
+        if (dry) { Console.WriteLine("    [演练] 将启动 " + exe); return 0; }
+        try
+        {
+            Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = Path.GetDirectoryName(exe), UseShellExecute = false });
+            Console.WriteLine("    已启动桌面投屏 HwVRDesktop.exe（眼镜屏 3200x1600 直出）。");
+            Console.WriteLine("    快捷键：Ctrl+Alt+Home 回中 / Ctrl+Alt+方向键 平移 / Ctrl+Alt+Q 退出。");
+            return 0;
+        }
+        catch (Exception e) { Console.WriteLine("    启动失败: " + e.Message); return 1; }
+    }
+
+    // ---------------- 步骤 6：启动进程 ----------------
 
     static void StartNoloHome()
     {
-        Console.WriteLine("[5] NOLO HOME（追踪 + IMU 使能）");
+        Console.WriteLine("[6] NOLO HOME（追踪 + IMU 使能）");
         var running = Process.GetProcessesByName("NOLO_HOME");
         if (running.Length > 0) { Console.WriteLine("    已在运行，复用。"); return; }
         string exe = Path.Combine(NoloRoot, "NOLO_HOME.exe");
-        if (!File.Exists(exe)) { Console.WriteLine("    未找到 " + exe); _errors++; return; }
+        if (!File.Exists(exe)) { Console.WriteLine("    未找到 " + exe + "（VR Glass 头显姿态由驱动内置 Hmd.dll 直接读 IMU，可忽略）"); return; }
         try
         {
             Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = NoloRoot, UseShellExecute = true, WindowStyle = ProcessWindowStyle.Minimized });
@@ -427,16 +636,21 @@ internal static class Program
 
     static void PrintUsage()
     {
-        Console.WriteLine(@"VrGlassOneClick.exe  —— HUAWEI VR Glass (NOLO 方案) 一键启动
+        Console.WriteLine(@"VrGlassOneClick.exe  —— HUAWEI VR Glass 三模式一键启动（命令行）
 
-用法: VrGlassOneClick.exe [选项]
+用法: VrGlassOneClick.exe [--mode 3dof|6dof|cast] [选项]
+  --mode 3dof        3DoF：NOLO huaweicv1pro 头显 + CF20 手柄（默认）
+  --mode 6dof        6DoF：华为官方 huaweiVR 驱动（SLAM + 原生左右手柄）
+  --mode cast        投屏：HwVRDesktop 桌面镜像直出眼镜屏（不启动 SteamVR）
+
+选项:
   --check            只体检，不改任何东西
   --dry-run          演练：打印将要执行的改动
   --no-display       不修改分辨率
-  --move             额外把 VR Glass 显示器移到 0,-1600（NOLO 默认布局）
-  --no-nolo          不启动 NOLO_HOME.exe
+  --move             额外把 VR Glass 显示器移到 0,-1600
+  --no-nolo          不启动 NOLO_HOME.exe（仅 3DoF 相关）
   --no-steamvr       不启动 SteamVR
-  --unregister       从 SteamVR 移除 huaweicv1pro 驱动登记
+  --unregister       从 SteamVR 移除当前模式的驱动登记
   --no-pause         结束不等待按键
   -h, --help         显示本帮助
 ");
@@ -445,10 +659,12 @@ internal static class Program
     sealed class Options
     {
         public bool Check, DryRun, NoDisplay, Move, NoNolo, NoSteamVr, Unregister, NoPause, Help, NoElevate;
+        public int Mode = MODE_3DOF;
         public Options(string[] a)
         {
-            foreach (var s in a)
+            for (int i = 0; i < a.Length; i++)
             {
+                string s = a[i];
                 switch (s)
                 {
                     case "--check": Check = true; break;
@@ -461,8 +677,23 @@ internal static class Program
                     case "--no-pause": NoPause = true; break;
                     case "--elevated": NoElevate = true; break;
                     case "-h": case "--help": Help = true; break;
+                    case "--mode":
+                        if (i + 1 < a.Length) Mode = ParseMode(a[++i]);
+                        break;
+                    default:
+                        if (s.StartsWith("--mode=", StringComparison.OrdinalIgnoreCase))
+                            Mode = ParseMode(s.Substring("--mode=".Length));
+                        break;
                 }
             }
+        }
+
+        static int ParseMode(string v)
+        {
+            v = (v ?? "").Trim().ToLowerInvariant();
+            if (v == "6dof" || v == "6") return MODE_6DOF;
+            if (v == "cast" || v == "投屏" || v == "2") return MODE_CAST;
+            return MODE_3DOF;
         }
     }
 

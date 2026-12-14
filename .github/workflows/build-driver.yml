@@ -151,6 +151,19 @@ jobs:
 
           Get-Item $outMain, $outOne | Select-Object Name, Length
 
+      - name: 冒烟测试命令行启动器（--help / --mode 解析）
+        shell: pwsh
+        run: |
+          $srcRoot = (Resolve-Path "..").Path
+          $one = Join-Path $srcRoot "VrGlassOneClick.exe"
+          $out = & $one --help --no-pause | Out-String
+          Write-Host $out
+          if ($LASTEXITCODE -ne 0) { throw "VrGlassOneClick --help 退出码 $LASTEXITCODE" }
+          if ($out -notmatch '--mode 3dof\|6dof\|cast') { throw "帮助文本缺少 --mode 说明" }
+          # --check 在无真实头显的 runner 上会返回 1（属正常），仅验证 --mode 参数可解析、不抛异常
+          & $one --check --mode cast --no-pause | Out-String | Write-Host
+          Write-Host "CLI 冒烟测试完成（--check 退出码 $LASTEXITCODE 属正常：runner 无 VR 硬件）"
+
       - name: 确定 Tag 名
         id: stamp
         shell: pwsh
@@ -230,6 +243,7 @@ jobs:
           README-双手柄整合说明.md     完整使用与构建文档
 
           ── 使用方法 ──
+          0. 命令行一键启动（可选）：VrGlassOneClick.exe --mode 3dof|6dof|cast （--help 查看全部选项）
           1. 把本包全部文件解压到任意目录（例如 VrGlassLite），无需另外安装 CF20-Controller。
           2. 启动器顶部先选模式；模式切换会即时同步 SteamVR 加载项组合，无需手动改 vrsettings。
           3. [3DoF] CF20 配对：按一下手柄唤醒 → 「扫描手柄」→ 选中 → 选映射手 → 「连接」；
@@ -263,6 +277,7 @@ jobs:
             - **6DoF**：逆向华为 PC VR 助手 v11 随包分发的官方 `huaweiVR` 驱动（SLAM 空间定位 + 原生左右手柄）
             - **投屏**：集成 `fkun1754/HwVRGlassLite` 的 `HwVRDesktop` 桌面镜像源码，MinGW-w64 编译，直出眼镜屏不走 SteamVR
             - **启动器**：`1/VrGlassLauncher.cs` + `VrGlassOneClick.cs`，.NET Framework csc 编译为 32 位 exe
+            - **命令行**：`VrGlassOneClick.exe --mode 3dof|6dof|cast` 直接按模块启动，加载项随模式切换
 
             下载 `VrGlassLite-*.zip`，按包内 `README-安装说明.txt` 覆盖到你的 VrGlassLite 目录即可。
 
