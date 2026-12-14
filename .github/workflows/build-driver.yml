@@ -91,7 +91,8 @@ jobs:
           $srcFiles = Get-ChildItem $srcDir -Filter *.cpp | ForEach-Object { $_.FullName.Replace('\','/') }
           $inc1 = "-I" + $srcDir.Replace('\','/')
           $inc2 = "-I" + $dm.Replace('\','/')
-          & $gpp -O2 -s -static -municode -mwindows -o $out @srcFiles $inc1 $inc2 `
+          $inc3 = "-I" + $srcRoot.Replace('\','/')
+          & $gpp -O2 -s -static -municode -mwindows -o $out @srcFiles $inc1 $inc2 $inc3 `
             -ld3d11 -ldxgi -ld3dcompiler -lwindowscodecs -lole32 -luuid -lsetupapi -lhid -lstrmiids `
             -lshell32 -ladvapi32 -lcomctl32 -lwbemuuid -loleaut32 -lpdh -static-libgcc -static-libstdc++
           if ($LASTEXITCODE -ne 0) { throw "HwVRDesktop 编译失败 (exit $LASTEXITCODE)" }
