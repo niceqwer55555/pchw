@@ -67,6 +67,8 @@ jobs:
           mkdir -p "$ARCHIVE"
 
           # 逐项复制源码，排除 .git 与编译/下载产物，保留目录结构
+          # 注：rsync 遇到"复制期间临时文件消失"会返回 24，属于无害竞态，视为成功
+          set +e
           rsync -a \
             --exclude='.git' \
             --exclude='.github/workflows/*.zip' \
@@ -75,7 +77,15 @@ jobs:
             --exclude='*.pdb' --exclude='*.obj' --exclude='*.o' \
             --exclude='__pycache__' --exclude='*.pyc' \
             --exclude='.pytest_cache' --exclude='node_modules' \
+            --exclude='截图' --exclude='.*.tmp.*' --exclude='.he.msg.*' \
             ./ "$ARCHIVE/"
+          RSYNC_RC=$?
+          set -e
+          if [ "$RSYNC_RC" -ne 0 ] && [ "$RSYNC_RC" -ne 24 ]; then
+            echo "rsync 失败，退出码: $RSYNC_RC" >&2
+            exit "$RSYNC_RC"
+          fi
+          echo "rsync 完成（退出码 $RSYNC_RC，24=临时文件竞态已忽略）"
 
           ZIP="${ARCHIVE}.zip"
           zip -r -q -9 "$ZIP" "$ARCHIVE"
