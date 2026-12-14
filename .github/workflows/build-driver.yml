@@ -142,6 +142,8 @@ jobs:
           # 3) 双手柄驱动 DLL + manifest
           Copy-Item "driver/cf20vive/bin/win64/driver_cf20vive.dll" (Join-Path $stage "driver_cf20vive.dll")
           Copy-Item "driver/cf20vive/driver.vrdrivermanifest" (Join-Path $stage "driver.vrdrivermanifest")
+          # 3b) VR Glass 头显驱动 huaweicv1pro（免装 NOLO，随包分发，启动器按 exe 同目录 driver\huaweicv1pro 自动登记）
+          Copy-Item (Join-Path $repoRoot "driver\huaweicv1pro") (Join-Path $stage "driver\huaweicv1pro") -Recurse
           # 4) 整合说明文档
           Copy-Item (Join-Path $repoRoot "README-双手柄整合说明.md") (Join-Path $stage "README-双手柄整合说明.md")
 
@@ -157,15 +159,21 @@ jobs:
           trackConfig.json           手柄轨道配置
           driver_cf20vive.dll        双手柄 OpenVR 驱动（hand=0 右手 / hand=1 左手）
           driver.vrdrivermanifest    驱动清单
+          driver\huaweicv1pro\      VR Glass 头显驱动（免装 NOLO，启动时自动登记）
           README-双手柄整合说明.md     完整使用与构建文档
 
           ── 使用方法 ──
-          1. 把 VrGlassLauncher.exe / VrGlassOneClick.exe 及两个 .json 覆盖到你的 VrGlassLite 目录。
-          2. 把 driver_cf20vive.dll -> <自定义SteamVR>\drivers\cf20vive\bin\win64\，
+          1. 把本包全部文件解压到任意目录（例如 VrGlassLite）。exe 会自动探测同目录下的工具，
+             无需手动指定 CF20 / NOLO 路径。
+          2. 「自定义 SteamVR」选好你的 SteamVR 目录（或留空自动探测）；启动器会自行登记
+             huaweicv1pro 头显驱动 + cf20vive 双手柄驱动，然后按勾选决定是否启动 SteamVR。
+             注意：SteamVR 的启动只依赖这个目录 / steam://，与是否装 NOLO 无关。
+          3. 若你想手动放驱动：driver_cf20vive.dll -> <自定义SteamVR>\drivers\cf20vive\bin\win64\，
              driver.vrdrivermanifest -> <自定义SteamVR>\drivers\cf20vive\。
-          3. 退出并重启 SteamVR，确认出现 CF20-VIVE-RIGHT / CF20-VIVE-LEFT 两个控制器。
-          4. 启动 VrGlassLauncher，勾选「双手柄」，把两只 CF20 分别作为右手 / 左手连接。
-          5. 游戏中准星漂移时按「回正」复位（两只手各自独立回正）。
+          4. 启动 VrGlassLauncher，勾选「连接时自动启动 CF20」；双手柄再勾「双手柄」，
+             两只 CF20 分别作为右手 / 左手连接（左手窗口标题标注 left）。
+          5. 显示选项可选「自适应」/ 强制 3200x1600@90 / 1920x1080@60，并可把眼镜屏移到主屏右侧。
+          6. 游戏中准星漂移时按「回正」复位（两只手各自独立回正）。
           "@ | Set-Content -Path (Join-Path $stage "README-安装说明.txt") -Encoding UTF8
 
           $zip = "VrGlassLite-$tag.zip"
