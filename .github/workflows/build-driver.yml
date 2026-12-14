@@ -64,34 +64,6 @@ jobs:
           python --version
           zig version
 
-      - name: 验证 WinRT BLE 可从桌面 csc 编译（可行性探针）
-        shell: pwsh
-        run: |
-          $csc = "C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe"
-          $fx = Split-Path -Parent $csc
-          # 定位 Windows SDK 的 winmd 与 .NETCore 的 WindowsRuntime 互操作程序集
-          $winmd = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\UnionMetadata" -Filter Windows.winmd -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\Facade\\' } | Sort-Object FullName -Descending | Select-Object -First 1
-          $wrt = Get-ChildItem "C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework" -Filter System.Runtime.WindowsRuntime.dll -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
-          Write-Host "winmd: $($winmd.FullName)"
-          Write-Host "wrt:   $($wrt.FullName)"
-          if (-not $winmd -or -not $wrt) { throw "缺少 WinRT 引用程序集" }
-          $srcRoot = (Resolve-Path "..").Path
-          $probe = Join-Path $srcRoot "1/BleProbe.cs"
-          $out = Join-Path $env:RUNNER_TEMP "BleProbe.exe"
-          # WinRT 类型依赖 .NET Facades（System.Runtime 等）。优先取 4.8 的 Facades 目录。
-          $facades = Get-ChildItem "C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework" -Filter System.Runtime.dll -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'Facades' } | Sort-Object FullName -Descending | Select-Object -First 1
-          $facDir = if ($facades) { Split-Path -Parent $facades.FullName } else { Join-Path $fx "Facades" }
-          Write-Host "facades: $facDir"
-          $facRefs = @()
-          foreach ($f in @("System.Runtime.dll","System.Threading.Tasks.dll","System.Collections.dll","System.Runtime.InteropServices.WindowsRuntime.dll","System.ObjectModel.dll","System.ComponentModel.dll")) {
-            if (Test-Path (Join-Path $facDir $f)) { $facRefs += "/r:$(Join-Path $facDir $f)" }
-          }
-          & $csc /nologo /target:exe /out:$out `
-            /r:$fx\mscorlib.dll /r:$fx\System.dll /r:$fx\System.Core.dll `
-            /r:$($winmd.FullName) /r:$($wrt.FullName) @facRefs $probe
-          if ($LASTEXITCODE -ne 0) { throw "WinRT BLE 探针编译失败 (exit $LASTEXITCODE)" }
-          Write-Host "WINRT_BLE_PROBE_OK"
-
       - name: 下载并校验 OpenVR 头文件
         shell: pwsh
         run: python tools/fetch_deps.py openvr
@@ -115,18 +87,37 @@ jobs:
           $refs = @()
           foreach ($a in $asmNames) { $refs += "/r:$fx\$a" }
 
+          # WinRT 蓝牙 LE 引用（内置 CF20 配对，脱离 Python 工具）
+          $winmd = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\UnionMetadata" -Filter Windows.winmd -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\Facade\\' } | Sort-Object FullName -Descending | Select-Object -First 1
+          $wrt = Get-ChildItem "C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework" -Filter System.Runtime.WindowsRuntime.dll -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $winmd -or -not $wrt) { throw "缺少 WinRT 引用程序集，无法编译内置蓝牙" }
+          $refs += "/r:$($winmd.FullName)"
+          $refs += "/r:$($wrt.FullName)"
+          $facades = Get-ChildItem "C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework" -Filter System.Runtime.dll -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'Facades' } | Sort-Object FullName -Descending | Select-Object -First 1
+          $facDir = if ($facades) { Split-Path -Parent $facades.FullName } else { Join-Path $fx "Facades" }
+          foreach ($f in @("System.Runtime.dll","System.Threading.Tasks.dll","System.Collections.dll","System.Runtime.InteropServices.WindowsRuntime.dll","System.ObjectModel.dll","System.ComponentModel.dll")) {
+            if (Test-Path (Join-Path $facDir $f)) { $refs += "/r:$(Join-Path $facDir $f)" }
+          }
+
           $srcRoot = (Resolve-Path "..").Path
           $src = Join-Path $srcRoot "1"
           $outMain = Join-Path $srcRoot "VrGlassLauncher.exe"
           $outOne = Join-Path $srcRoot "VrGlassOneClick.exe"
           $srcMain = Join-Path $src "VrGlassLauncher.cs"
           $srcOne = Join-Path $src "VrGlassOneClick.cs"
+          # 内置 CF20 控制器源码（CF20_WINRT 打开 WinRT 蓝牙层）
+          $cf20Sources = @(
+            (Join-Path $src "Cf20Protocol.cs"),
+            (Join-Path $src "Cf20Outputs.cs"),
+            (Join-Path $src "Cf20Ble.cs"),
+            (Join-Path $src "Cf20Controller.cs")
+          )
 
-          # 主启动器（WinForms GUI，32 位）
-          & $csc /nologo /target:winexe /platform:x86 /optimize+ /out:$outMain @refs $srcMain
+          # 主启动器（WinForms GUI，32 位），含内置 CF20 蓝牙配对
+          & $csc /nologo /target:winexe /platform:x86 /optimize+ /define:CF20_WINRT /out:$outMain @refs $srcMain @cf20Sources
           if ($LASTEXITCODE -ne 0) { throw "VrGlassLauncher 编译失败 (exit $LASTEXITCODE)" }
 
-          # 命令行一键启动器（控制台，32 位）
+          # 命令行一键启动器（控制台，32 位）——保持原样，不含 CF20 蓝牙
           & $csc /nologo /target:exe /platform:x86 /optimize+ /out:$outOne @refs $srcOne
           if ($LASTEXITCODE -ne 0) { throw "VrGlassOneClick 编译失败 (exit $LASTEXITCODE)" }
 
@@ -170,6 +161,9 @@ jobs:
           # 3) 双手柄驱动 DLL + manifest
           Copy-Item "driver/cf20vive/bin/win64/driver_cf20vive.dll" (Join-Path $stage "driver_cf20vive.dll")
           Copy-Item "driver/cf20vive/driver.vrdrivermanifest" (Join-Path $stage "driver.vrdrivermanifest")
+          # 3a) Xbox 模式所需的 ViGEm 客户端库（DllImport 从 exe 同目录加载）
+          $viGEm = Join-Path $repoRoot "CF20-Controller-v0.1.2-windows-x64/CF20-Controller/third_party/vigem/ViGEmClient.dll"
+          if (Test-Path $viGEm) { Copy-Item $viGEm (Join-Path $stage "ViGEmClient.dll") }
           # 3b) VR Glass 头显驱动 huaweicv1pro（免装 NOLO，随包分发，启动器按 exe 同目录 driver\huaweicv1pro 自动登记）
           Copy-Item (Join-Path $repoRoot "driver\huaweicv1pro") (Join-Path $stage "driver\huaweicv1pro") -Recurse
           # 4) 整合说明文档
@@ -181,27 +175,28 @@ jobs:
           编译工具链: .NET Framework csc (启动器, x86) / Zig 0.15.2 (驱动, x64 msvc)
 
           ── 包内文件 ──
-          VrGlassLauncher.exe        主图形启动器（已改造：勾选「双手柄」自动拉起两个 CF20 实例）
+          VrGlassLauncher.exe        主图形启动器（内置 C# 蓝牙配对，无需 Python 工具）
           VrGlassOneClick.exe        命令行一键启动器
           VrGlassLauncher.config.json 启动器配置
           trackConfig.json           手柄轨道配置
           driver_cf20vive.dll        双手柄 OpenVR 驱动（hand=0 右手 / hand=1 左手）
           driver.vrdrivermanifest    驱动清单
           driver\huaweicv1pro\      VR Glass 头显驱动（免装 NOLO，启动时自动登记）
+          ViGEmClient.dll            Xbox 模式所需的虚拟手柄客户端库
           README-双手柄整合说明.md     完整使用与构建文档
 
-          ── 使用方法 ──
-          1. 把本包全部文件解压到任意目录（例如 VrGlassLite）。exe 会自动探测同目录下的工具，
-             无需手动指定 CF20 / NOLO 路径。
-          2. 「自定义 SteamVR」选好你的 SteamVR 目录（或留空自动探测）；启动器会自行登记
+          ── 使用方法（内置蓝牙，已脱离外部 CF20 工具）──
+          1. 把本包全部文件解压到任意目录（例如 VrGlassLite），无需另外安装 CF20-Controller。
+          2. 手柄配对：按一下 CF20 任意键唤醒 → 点「扫描手柄」→ 在列表里选中你的手柄 →
+             「映射到」选右手或左手 → 点「连接」。连过一次即被记住，下次勾选
+             「连接时自动连接已配对的 CF20 手柄」即可自动重连；双手柄请各配一次。
+          3. 「自定义 SteamVR」选好目录（或留空自动探测）；启动器会自行登记
              huaweicv1pro 头显驱动 + cf20vive 双手柄驱动，然后按勾选决定是否启动 SteamVR。
-             注意：SteamVR 的启动只依赖这个目录 / steam://，与是否装 NOLO 无关。
-          3. 若你想手动放驱动：driver_cf20vive.dll -> <自定义SteamVR>\drivers\cf20vive\bin\win64\，
-             driver.vrdrivermanifest -> <自定义SteamVR>\drivers\cf20vive\。
-          4. 启动 VrGlassLauncher，勾选「连接时自动启动 CF20」；双手柄再勾「双手柄」，
-             两只 CF20 分别作为右手 / 左手连接（左手窗口标题标注 left）。
+             SteamVR 的启动只依赖这个目录 / steam://，与是否装 NOLO 无关。
+          4. 模拟模式：Vive（供 SteamVR 双手柄，默认）/ Xbox（需先装 ViGEmBus）/ 飞鼠 / 触摸板鼠标。
           5. 显示选项可选「自适应」/ 强制 3200x1600@90 / 1920x1080@60，并可把眼镜屏移到主屏右侧。
-          6. 游戏中准星漂移时按「回正」复位（两只手各自独立回正）。
+          6. 加载项随启动器生命周期：连接时启用驱动，退出时禁用（可在第 2 组关闭此行为）。
+          7. 游戏中准星漂移时按「回正」复位（两只手各自独立回正）。
           "@ | Set-Content -Path (Join-Path $stage "README-安装说明.txt") -Encoding UTF8
 
           $zip = "VrGlassLite-$tag.zip"

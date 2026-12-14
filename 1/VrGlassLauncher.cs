@@ -120,6 +120,12 @@ internal sealed class MainForm : Form
     static string _cf20Exe = "";
     CheckBox chkStartCf20, chkCf20Dual, chkStartSteamVr, chkAutoAddons, chkSetDisplay, chkMove;
     Button btnConnect, btnCheck, btnRefresh, btnBrowseVr, btnCf20Now;
+    // 内置 CF20 配对面板（纯 C# 蓝牙，已脱离 Python 工具）
+    ComboBox cboCf20Devices, cboCf20Hand, cboCf20Mode;
+    Button btnCf20Scan, btnCf20Connect, btnCf20Recenter;
+    Label lblCfPairStatus;
+    static Cf20Controller _cf20;
+    static MainForm _ui;
     TextBox txtLog;
     Label lblStatus;
 
@@ -131,8 +137,8 @@ internal sealed class MainForm : Form
     public MainForm()
     {
         Text = "HUAWEI VR Glass 启动器 (NOLO 方案)";
-        ClientSize = new Size(880, 826);
-        MinimumSize = new Size(896, 766);
+        ClientSize = new Size(880, 940);
+        MinimumSize = new Size(896, 880);
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Microsoft YaHei UI", 9F);
 
@@ -205,45 +211,106 @@ internal sealed class MainForm : Form
         lblVrHint.SetBounds(104, 78, 740, 18);
         grpVr.Controls.Add(lblVrHint);
 
-        // --- CF20 控制器（工具已随包集成，自动探测，无需手动选路径） ---
+        // --- CF20 控制器（纯 C# 蓝牙，配对面板内嵌，已脱离 Python 工具） ---
         var grpPeri = new GroupBox();
-        grpPeri.Text = "3. CF20 控制器（工具已集成，自动探测）";
-        grpPeri.SetBounds(12, 374, 856, 136);
+        grpPeri.Text = "3. CF20 手柄（内置蓝牙配对，无需外部工具）";
+        grpPeri.SetBounds(12, 374, 856, 250);
         Controls.Add(grpPeri);
 
         chkStartCf20 = new CheckBox();
-        chkStartCf20.Text = "连接时自动启动 CF20 控制器（并登记 Vive 模式驱动）";
+        chkStartCf20.Text = "连接时自动连接已配对的 CF20 手柄";
         chkStartCf20.Checked = false;
-        chkStartCf20.SetBounds(104, 30, 400, 22);
+        chkStartCf20.SetBounds(22, 26, 400, 22);
         grpPeri.Controls.Add(chkStartCf20);
 
         chkCf20Dual = new CheckBox();
         chkCf20Dual.Text = "双手柄（两只 CF20 分别映射左/右手）";
         chkCf20Dual.Checked = false;
-        chkCf20Dual.SetBounds(510, 30, 210, 22);
+        chkCf20Dual.SetBounds(430, 26, 260, 22);
         chkCf20Dual.CheckedChanged += delegate
         {
-            // 双手柄需要自动启动 CF20 控制器，勾选时联动打开。
             if (chkCf20Dual.Checked) chkStartCf20.Checked = true;
         };
         grpPeri.Controls.Add(chkCf20Dual);
 
+        // 配对操作行：扫描 → 选设备 → 选手别 → 连接
+        btnCf20Scan = new Button();
+        btnCf20Scan.Text = "扫描手柄";
+        btnCf20Scan.SetBounds(22, 58, 96, 26);
+        btnCf20Scan.Click += delegate { Cf20Scan(); };
+        grpPeri.Controls.Add(btnCf20Scan);
+
+        cboCf20Devices = new ComboBox();
+        cboCf20Devices.DropDownStyle = ComboBoxStyle.DropDownList;
+        cboCf20Devices.SetBounds(126, 58, 470, 26);
+        grpPeri.Controls.Add(cboCf20Devices);
+
+        var lblHand = new Label();
+        lblHand.Text = "映射到:";
+        lblHand.SetBounds(604, 62, 60, 20);
+        grpPeri.Controls.Add(lblHand);
+
+        cboCf20Hand = new ComboBox();
+        cboCf20Hand.DropDownStyle = ComboBoxStyle.DropDownList;
+        cboCf20Hand.Items.AddRange(new object[] { "右手", "左手" });
+        cboCf20Hand.SelectedIndex = 0;
+        cboCf20Hand.SetBounds(664, 58, 80, 26);
+        grpPeri.Controls.Add(cboCf20Hand);
+
+        btnCf20Connect = new Button();
+        btnCf20Connect.Text = "连接";
+        btnCf20Connect.SetBounds(752, 58, 82, 26);
+        btnCf20Connect.Click += delegate { Cf20Connect(); };
+        grpPeri.Controls.Add(btnCf20Connect);
+
+        // 模式 / 回正行
+        var lblMode = new Label();
+        lblMode.Text = "模拟模式:";
+        lblMode.SetBounds(22, 98, 76, 20);
+        grpPeri.Controls.Add(lblMode);
+
+        cboCf20Mode = new ComboBox();
+        cboCf20Mode.DropDownStyle = ComboBoxStyle.DropDownList;
+        cboCf20Mode.Items.AddRange(Cf20Settings.MODE_NAMES);
+        cboCf20Mode.SelectedIndex = 0;
+        cboCf20Mode.SetBounds(100, 94, 180, 26);
+        cboCf20Mode.SelectedIndexChanged += delegate
+        {
+            if (_cf20 != null) _cf20.SetMode((Cf20Settings.Mode)cboCf20Mode.SelectedIndex);
+        };
+        grpPeri.Controls.Add(cboCf20Mode);
+
+        btnCf20Recenter = new Button();
+        btnCf20Recenter.Text = "回正(当前手)";
+        btnCf20Recenter.SetBounds(290, 94, 120, 26);
+        btnCf20Recenter.Click += delegate
+        {
+            if (_cf20 != null) _cf20.Recenter(cboCf20Hand.SelectedIndex);
+        };
+        grpPeri.Controls.Add(btnCf20Recenter);
+
         btnCf20Now = new Button();
-        btnCf20Now.Text = "立即启动";
-        btnCf20Now.SetBounds(722, 26, 124, 26);
+        btnCf20Now.Text = "连接已配对";
+        btnCf20Now.SetBounds(752, 94, 82, 26);
         btnCf20Now.Click += delegate { StartCf20Now(); };
         grpPeri.Controls.Add(btnCf20Now);
 
-        var lblCfHint = new Label();
-        lblCfHint.Text = "CF20 工具已随包集成，启动时自动探测，无需手动指定路径。双手柄需两只 CF20：实例①连右手、实例②（--hand left）连左手，SteamVR 中呈现左右两个 Vive 控制器。";
-        lblCfHint.ForeColor = Color.DimGray;
-        lblCfHint.SetBounds(22, 66, 820, 32);
-        grpPeri.Controls.Add(lblCfHint);
+        lblCfPairStatus = new Label();
+        lblCfPairStatus.Text = "未扫描。首次使用：按一下手柄唤醒 → 扫描 → 选设备 → 选映射手 → 连接。";
+        lblCfPairStatus.ForeColor = Color.DimGray;
+        lblCfPairStatus.SetBounds(22, 128, 812, 22);
+        grpPeri.Controls.Add(lblCfPairStatus);
+
+        var lblCfHint2 = new Label();
+        lblCfHint2.Text = "连接一次后手柄会被记住，下次勾「连接时自动连接」即可自动重连。Vive 模式供 SteamVR 双手柄；Xbox/飞鼠/触摸板为附加键鼠模式。漂移时按「回正」复位。";
+        lblCfHint2.ForeColor = Color.DimGray;
+        lblCfHint2.SetBounds(22, 152, 812, 32);
+        grpPeri.Controls.Add(lblCfHint2);
 
         // --- 选项 ---
         var grpOpt = new GroupBox();
         grpOpt.Text = "4. 显示选项";
-        grpOpt.SetBounds(12, 518, 856, 90);
+        grpOpt.SetBounds(12, 632, 856, 90);
         Controls.Add(grpOpt);
 
         chkSetDisplay = new CheckBox();
@@ -271,25 +338,25 @@ internal sealed class MainForm : Form
         btnConnect = new Button();
         btnConnect.Text = "连接 VR Glass";
         btnConnect.Font = new Font("Microsoft YaHei UI", 12F, FontStyle.Bold);
-        btnConnect.SetBounds(12, 620, 300, 48);
+        btnConnect.SetBounds(12, 734, 300, 48);
         btnConnect.Click += delegate { Connect(); };
         Controls.Add(btnConnect);
 
         btnCheck = new Button();
         btnCheck.Text = "仅体检";
-        btnCheck.SetBounds(324, 620, 120, 48);
+        btnCheck.SetBounds(324, 734, 120, 48);
         btnCheck.Click += delegate { RunCheck(); };
         Controls.Add(btnCheck);
 
         lblStatus = new Label();
         lblStatus.Text = "就绪";
-        lblStatus.SetBounds(460, 636, 408, 22);
+        lblStatus.SetBounds(460, 750, 408, 22);
         Controls.Add(lblStatus);
 
         // --- 日志 ---
         var grpLog = new GroupBox();
         grpLog.Text = "日志";
-        grpLog.SetBounds(12, 676, 856, 138);
+        grpLog.SetBounds(12, 790, 856, 138);
         grpLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(grpLog);
 
@@ -303,11 +370,20 @@ internal sealed class MainForm : Form
         txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         grpLog.Controls.Add(txtLog);
 
+        // 内置 CF20 控制器：日志进主日志，设备/链接回调封送到 UI 线程
+        _ui = this;
+        _cf20 = new Cf20Controller(
+            delegate(string s) { UiLog(s); },
+            delegate(List<BleDeviceInfo> list) { UiDevices(list); },
+            delegate(int hand, string state, string text) { UiLink(hand, state, text); });
+
         LoadConfig();
         RefreshDevices();
 
         FormClosing += delegate
         {
+            // 停止内置 CF20 控制器（断开手柄、释放 UDP/Xbox）
+            if (_cf20 != null) _cf20.Stop();
             // 记住本次连接是否启用了自动管理，供退出时对称禁用
             bool autoAddons = ReadConfig().AutoManageAddons;
             SaveConfig();
@@ -512,8 +588,11 @@ internal sealed class MainForm : Form
         // 进程
         AddRow(ProcAlive("NOLO_HOME") ? "运行中" : "未运行", "NOLO_HOME 追踪服务",
                NoloRoot.Length > 0 ? NoloRoot : "未安装（可选）");
-        AddRow(ProcAlive("CF20-Controller") ? "运行中" : "未运行", "CF20 控制器",
-               _cf20Exe.Length > 0 ? _cf20Exe : "未找到（应随包放在 exe 同目录）");
+        int handsOn = 0;
+        if (_cf20 != null && _cf20._vive != null)
+            for (int i = 0; i < 2; i++) if (_cf20._vive[i] != null) handsOn++;
+        AddRow(handsOn > 0 ? (handsOn + " 只已连接") : "未连接", "CF20 手柄（内置蓝牙）",
+               "在第 3 组扫描配对，无需外部工具");
 
         lvDevices.EndUpdate();
         if (glassItem != null) { glassItem.Selected = true; glassItem.Focused = true; glassItem.EnsureVisible(); }
@@ -1128,38 +1207,21 @@ internal sealed class MainForm : Form
 
     static void StartCf20(string exe, Action<string> log, bool dual = false)
     {
-        log("    CF20 控制器" + (dual ? "（双手柄：左 + 右）" : ""));
-        if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
-        { log("        未找到 CF20-Controller.exe，跳过（可在窗口里浏览指定）。"); return; }
-        string wd = Path.GetDirectoryName(exe);
+        log("    CF20 手柄（内置蓝牙）" + (dual ? "（双手柄：左 + 右）" : ""));
         try
         {
-            if (!dual)
+            if (_cf20 == null)
             {
-                if (ProcAlive("CF20-Controller")) { log("        已在运行，复用。"); return; }
-                Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = wd, UseShellExecute = true });
-                log("        已启动右手柄实例: " + exe);
+                // 命令行模式可能没有 GUI 实例：这里补建一个无 UI 的控制器。
+                _cf20 = new Cf20Controller(
+                    delegate(string s) { log("        " + s); },
+                    delegate(List<BleDeviceInfo> list) { },
+                    delegate(int hand, string state, string text) { log("        " + (hand == 1 ? "左手" : "右手") + ": " + text); });
             }
-            else
-            {
-                // 双手柄：实例①默认右手，实例②通过 --hand left 连接左手柄。
-                // Python 侧按 hand 分别向 cf20vive 驱动发送帧，驱动注册左右两个控制器。
-                int alive = ProcCount("CF20-Controller");
-                if (alive >= 2) { log("        两个 CF20 实例已在运行，复用。"); return; }
-                if (alive == 0)
-                    Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = wd, UseShellExecute = true });
-                // 第二个实例始终以左手身份启动（若只有一个在跑，则补这个）。
-                var psiLeft = new ProcessStartInfo(exe)
-                {
-                    WorkingDirectory = wd,
-                    Arguments = "--hand left",
-                    UseShellExecute = true
-                };
-                Process.Start(psiLeft);
-                log("        已启动右手柄实例 + 左手柄实例（--hand left）");
-            }
+            _cf20.SetMode(Cf20Settings.Mode.Vive);
+            _cf20.AutoConnect(dual);
         }
-        catch (Exception e) { log("        启动失败: " + e.Message); }
+        catch (Exception e) { log("        CF20 启动失败: " + e.Message); }
     }
 
     static int ProcCount(string name)
@@ -1341,14 +1403,10 @@ internal sealed class MainForm : Form
     // ================= UI 辅助 =================
     void StartCf20Now()
     {
-        string exe = _cf20Exe;
-        if (exe.Length == 0) { exe = DetectCf20(); _cf20Exe = exe; }
         bool dual = chkCf20Dual.Checked;
-        if (!dual && ProcAlive("CF20-Controller")) { Log("CF20 已在运行。"); return; }
-        if (!File.Exists(exe)) { MessageBox.Show("找不到 CF20-Controller.exe（应随包放在 exe 同目录）。", Text); return; }
-        StartCf20(exe, Log, dual);
-        Log("提示：在 CF20 窗口里选择「飞鼠」或「触摸板」模式即可当键鼠用，无需连接 VR。");
-        if (dual) Log("双手柄模式：请在两个窗口分别连接一只 CF20（标题标注左手/右手）。");
+        if (_cf20 == null) { Log("CF20 控制器未初始化。"); return; }
+        _cf20.SetMode((Cf20Settings.Mode)cboCf20Mode.SelectedIndex);
+        _cf20.AutoConnect(dual);
         RefreshDevices();
     }
 
@@ -1373,6 +1431,73 @@ internal sealed class MainForm : Form
     {
         if (InvokeRequired) { BeginInvoke(new Action<string>(Log), s); return; }
         txtLog.AppendText("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + s + "\r\n");
+    }
+
+    // ===== 内置 CF20 配对面板的 UI 回调（可被调用线程/后台线程触发，统一封送到 UI） =====
+    static void UiLog(string s)
+    {
+        var f = _ui;
+        if (f == null || !f.IsHandleCreated) return;
+        try { f.BeginInvoke(new Action<string>(f.Log), s); } catch { }
+    }
+
+    static void UiDevices(List<BleDeviceInfo> list)
+    {
+        var f = _ui;
+        if (f == null || !f.IsHandleCreated) return;
+        try
+        {
+            f.BeginInvoke(new Action(delegate
+            {
+                f.cboCf20Devices.Items.Clear();
+                foreach (var d in list)
+                    f.cboCf20Devices.Items.Add(new Cf20DeviceItem(d));
+                if (f.cboCf20Devices.Items.Count > 0) f.cboCf20Devices.SelectedIndex = 0;
+            }));
+        }
+        catch { }
+    }
+
+    static void UiLink(int hand, string state, string text)
+    {
+        var f = _ui;
+        if (f == null || !f.IsHandleCreated) return;
+        try
+        {
+            f.BeginInvoke(new Action(delegate
+            {
+                f.lblCfPairStatus.Text = (hand == 1 ? "左手" : "右手") + "：" + text;
+            }));
+        }
+        catch { }
+    }
+
+    sealed class Cf20DeviceItem
+    {
+        internal readonly BleDeviceInfo Device;
+        internal Cf20DeviceItem(BleDeviceInfo d) { Device = d; }
+        public override string ToString()
+        {
+            return (Device.Recognized ? "★ " : "   ") + Device.Name + "  [" + Device.Address + "]  " + Device.Rssi + "dBm";
+        }
+    }
+
+    void Cf20Scan()
+    {
+        if (_cf20 == null) return;
+        lblCfPairStatus.Text = "正在扫描…请按一下手柄任意键唤醒。";
+        _cf20.Scan();
+    }
+
+    void Cf20Connect()
+    {
+        if (_cf20 == null) return;
+        var item = cboCf20Devices.SelectedItem as Cf20DeviceItem;
+        if (item == null) { MessageBox.Show("请先扫描并选择一只手柄。", Text); return; }
+        int hand = cboCf20Hand.SelectedIndex; // 0=右手 1=左手
+        _cf20.Connect(item.Device, hand);
+        _cf20.SaveHandAssignment(item.Device.Address, hand);
+        lblCfPairStatus.Text = "正在连接 " + item.Device.Name + " → " + (hand == 1 ? "左手" : "右手") + "…";
     }
 
     void BrowseFolderInto(ComboBox target, string desc)

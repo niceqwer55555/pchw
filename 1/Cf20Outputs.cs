@@ -1,0 +1,326 @@
+// CF20 输出层：Vive loopback(UDP) / Xbox(ViGEm) / 飞鼠·触摸板(SendInput)。
+// 从 Python outputs.py / vigem.py / winmouse.py 移植。
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+
+// ---------------- Vive driver loopback：每只手独立 session/seq/origin ----------------
+internal sealed class ViveHandOutput
+{
+    readonly UdpClient _udp;
+    readonly Action<string> _status;
+    readonly int _hand;
+    Cf20Profile _profile;
+    uint _session, _sequence = 0, _recenterSerial = 1;
+    Cf20Protocol.Quat _origin, _attitude;
+    bool _hasOrigin, _hasAttitude, _touching;
+    int _touchX, _touchY;
+    uint _buttons;
+    DateTime _attitudeTime = DateTime.MinValue, _sent = DateTime.MinValue, _ackTime = DateTime.MinValue;
+    int _ackFlags;
+    string _desc = "";
+
+    internal ViveHandOutput(UdpClient udp, Action<string> status, Cf20Profile profile, int hand)
+    {
+        _udp = udp; _status = status; _profile = profile; _hand = hand;
+        _attitude = new Cf20Protocol.Quat { w = 1 };
+        _session = (uint)(DateTime.UtcNow.Ticks & 0xFFFFFFFF);
+        if (_session == 0) _session = 1;
+        _attitude = new Cf20Protocol.Quat { w = 1 };
+        Tick(DateTime.UtcNow);
+    }
+
+    internal void Configure(Cf20Profile p) { _profile = p; }
+
+    internal void Recenter()
+    {
+        _hasOrigin = false; _hasAttitude = false;
+        _attitude = new Cf20Protocol.Quat { w = 1 };
+        _attitudeTime = DateTime.MinValue;
+        _recenterSerial++;
+    }
+
+    void Send(DateTime now, bool active)
+    {
+        _sequence++;
+        int flags = active ? Cf20Protocol.ACTIVE : 0;
+        if (active && (now - _attitudeTime).TotalSeconds <= 0.6) flags |= Cf20Protocol.POSE_VALID;
+        if (active && _touching) flags |= Cf20Protocol.TOUCHING;
+        double tx = 0, ty = 0;
+        if (active && _touching)
+        {
+            var t = Cf20Protocol.TouchAxes(true, _touchX, _touchY);
+            tx = t[0]; ty = t[1];
+        }
+        byte[] frame = Cf20Protocol.BuildFrame(flags, _hand, _session, _sequence,
+            active ? _buttons : 0, _recenterSerial, _attitude, tx, ty);
+        try { _udp.Send(frame, frame.Length, Cf20Protocol.VIVE_HOST); }
+        catch (SocketException) { }
+        _sent = now;
+    }
+
+    internal void Report(Cf20Protocol.Report r, DateTime now)
+    {
+        var map = Cf20Settings.MappingFor(Cf20Settings.Mode.Vive);
+        _buttons = (uint)_profile.ActiveActions(r.buttons, map);
+        _touching = r.hasTouch; _touchX = r.touchX; _touchY = r.touchY;
+        if (r.hasAttitude)
+        {
+            var cur = new Cf20Protocol.Quat { w = r.w, x = r.x, y = r.y, z = r.z };
+            if (!_hasOrigin) { _origin = cur; _hasOrigin = true; }
+            var rel = Cf20Protocol.Relative(cur, _origin);
+            _attitude = Cf20Protocol.AdjustableSteamPose(rel, _profile.flipH, _profile.flipV, _profile.sensitivity);
+            _hasAttitude = true;
+            _attitudeTime = now;
+        }
+        Send(now, true);
+    }
+
+    // 由统一的接收循环喂 ACK（15 字节以内多次 recv），并定期发 keepalive
+    internal void Tick(DateTime now)
+    {
+        string label;
+        if ((now - _ackTime).TotalSeconds > 1.3)
+            label = "等待 Vive 驱动回应，请查看驱动状态";
+        else if ((_ackFlags & Cf20Protocol.ACK_TRACKING) != 0)
+            label = "Vive 驱动已接收 · 控制器姿态有效";
+        else if ((_ackFlags & Cf20Protocol.ACK_DEVICE) != 0)
+            label = "Vive 控制器已登记 · 等待姿态";
+        else
+            label = "Vive 驱动在线 · 等待 SteamVR 接受控制器";
+        string full = (_hand == Cf20Protocol.HAND_LEFT ? "左手 · " : "右手 · ") + label;
+        if (full != _desc) { _desc = full; _status(full); }
+
+        if ((now - _sent).TotalSeconds >= 0.10) Send(now, true);
+    }
+
+    // 处理收到的 ACK 字节
+    internal void FeedAck(byte[] packet, DateTime now)
+    {
+        int hand, flags; uint session;
+        if (!Cf20Protocol.TryParseAck(packet, out hand, out flags, out session)) return;
+        // 旧版单手柄驱动对所有 ACK 都报 hand=0：右手槽接受它。
+        if (session == _session && (hand == _hand || (hand == Cf20Protocol.HAND_RIGHT && _hand == Cf20Protocol.HAND_RIGHT)))
+        { _ackTime = now; _ackFlags = flags; }
+    }
+}
+
+// ---------------- Xbox 虚拟手柄（ViGEm P/Invoke） ----------------
+internal sealed class XboxOutput
+{
+    const uint SUCCESS = 0x20000000;
+    IntPtr _client = IntPtr.Zero, _target = IntPtr.Zero;
+    bool _added, _connected;
+    Cf20Profile _profile;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct XboxReport
+    {
+        public ushort buttons; public byte lt, rt;
+        public short lx, ly, rx, ry;
+    }
+
+    [DllImport("ViGEmClient.dll")] static extern IntPtr vigem_alloc();
+    [DllImport("ViGEmClient.dll")] static extern void vigem_free(IntPtr p);
+    [DllImport("ViGEmClient.dll")] static extern uint vigem_connect(IntPtr p);
+    [DllImport("ViGEmClient.dll")] static extern void vigem_disconnect(IntPtr p);
+    [DllImport("ViGEmClient.dll")] static extern IntPtr vigem_target_x360_alloc();
+    [DllImport("ViGEmClient.dll")] static extern void vigem_target_free(IntPtr p);
+    [DllImport("ViGEmClient.dll")] static extern uint vigem_target_add(IntPtr c, IntPtr t);
+    [DllImport("ViGEmClient.dll")] static extern uint vigem_target_remove(IntPtr c, IntPtr t);
+    [DllImport("ViGEmClient.dll")] static extern uint vigem_target_x360_update(IntPtr c, IntPtr t, XboxReport r);
+
+    internal XboxOutput(Cf20Profile profile, Action<string> status)
+    {
+        _profile = profile;
+        _client = vigem_alloc();
+        if (_client == IntPtr.Zero) throw new Exception("无法分配 ViGEm 客户端。");
+        if (vigem_connect(_client) != SUCCESS) throw new Exception("Xbox 模式需要 ViGEmBus 驱动（请安装后重试）。");
+        _connected = true;
+        _target = vigem_target_x360_alloc();
+        if (_target == IntPtr.Zero) throw new Exception("无法创建 Xbox 360 手柄。");
+        if (vigem_target_add(_client, _target) != SUCCESS) throw new Exception("无法登记虚拟 Xbox 手柄。");
+        _added = true;
+        status("虚拟 Xbox 360 手柄已连接");
+    }
+
+    internal void Configure(Cf20Profile p) { _profile = p; }
+
+    internal void Report(Cf20Protocol.Report r)
+    {
+        uint buttons = 0;
+        bool lt = false, rt = false;
+        // 默认映射：扳机→RT、pad→A、back→B、home→View、音量－→↑、音量＋→↓
+        if ((r.buttons & Cf20Protocol.TRIGGER) != 0) rt = true;
+        if ((r.buttons & Cf20Protocol.PAD) != 0) buttons |= 0x2000; // A
+        if ((r.buttons & Cf20Protocol.BACK) != 0) buttons |= 0x4000;  // B
+        if ((r.buttons & Cf20Protocol.HOME) != 0) buttons |= 0x0020;  // View
+        if ((r.buttons & Cf20Protocol.VOLUME_DOWN) != 0) buttons |= 0x0001; // D-pad up
+        if ((r.buttons & Cf20Protocol.VOLUME_UP) != 0) buttons |= 0x0002;   // D-pad down
+
+        var axes = Cf20Protocol.TouchAxes(r.hasTouch, r.touchX, r.touchY);
+        double x = axes[0] * _profile.sensitivity * (_profile.flipH ? -1 : 1);
+        double y = axes[1] * _profile.sensitivity * (_profile.flipV ? -1 : 1);
+        var rep = new XboxReport {
+            buttons = (ushort)buttons, lt = (byte)(lt ? 255 : 0), rt = (byte)(rt ? 255 : 0),
+            lx = 0, ly = 0, rx = Axis(x), ry = Axis(y)
+        };
+        vigem_target_x360_update(_client, _target, rep);
+    }
+
+    static short Axis(double v)
+    {
+        v = Cf20Protocol.Clamp(v, -1, 1);
+        if (Math.Abs(v) <= 0.12) return 0;
+        return (short)Math.Round(Math.Sign(v) * (Math.Abs(v) - 0.12) / 0.88 * 32767);
+    }
+
+    internal void Close()
+    {
+        try
+        {
+            if (_added) { vigem_target_x360_update(_client, _target, new XboxReport()); vigem_target_remove(_client, _target); _added = false; }
+            if (_target != IntPtr.Zero) { vigem_target_free(_target); _target = IntPtr.Zero; }
+            if (_connected) { vigem_disconnect(_client); _connected = false; }
+            if (_client != IntPtr.Zero) { vigem_free(_client); _client = IntPtr.Zero; }
+        }
+        catch { }
+    }
+}
+
+// ---------------- 飞鼠 / 触摸板鼠标（SendInput） ----------------
+internal sealed class MouseOutput
+{
+    const int INPUT_MOUSE = 0;
+    const uint MOUSEEVENTF_LEFTDOWN = 0x0002, MOUSEEVENTF_LEFTUP = 0x0004;
+    const uint MOUSEEVENTF_RIGHTDOWN = 0x0008, MOUSEEVENTF_RIGHTUP = 0x0010;
+    const uint MOUSEEVENTF_MIDDLEDOWN = 0x0020, MOUSEEVENTF_MIDDLEUP = 0x0040;
+    const uint MOUSEEVENTF_XDOWN = 0x0080, MOUSEEVENTF_XUP = 0x0100;
+    const uint MOUSEEVENTF_WHEEL = 0x0800;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MouseInput { public int dx, dy; public uint mouseData, dwFlags, time; public UIntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Explicit)]
+    struct InputUnion { [FieldOffset(0)] public MouseInput mi; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Input { public uint type; public InputUnion u; }
+
+    [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, Input[] p, int size);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int x, y; }
+
+    readonly Cf20Settings.Mode _mode;
+    Cf20Profile _profile;
+    readonly HashSet<string> _held = new HashSet<string>();
+    bool _hasOrigin; Cf20Protocol.Quat _origin;
+    double[] _angles; bool _hasContact; int _lastTouchX, _lastTouchY;
+    double _fracX, _fracY;
+
+    internal MouseOutput(Cf20Settings.Mode mode, Cf20Profile profile, Action<string> status)
+    {
+        _mode = mode; _profile = profile;
+        status(mode == Cf20Settings.Mode.Air ? "飞鼠已启用" : "触摸板鼠标已启用");
+    }
+
+    internal void Configure(Cf20Profile p) { _profile = p; }
+
+    void Button(string name, bool pressed)
+    {
+        uint mask = 0, data = 0;
+        switch (name)
+        {
+            case "left": mask = pressed ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP; break;
+            case "right": mask = pressed ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP; break;
+            case "middle": mask = pressed ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_MIDDLEUP; break;
+            case "back": mask = pressed ? MOUSEEVENTF_XDOWN : MOUSEEVENTF_XUP; data = 1; break;
+            default: return;
+        }
+        if (pressed == _held.Contains(name)) return;
+        Send(mask, data);
+        if (pressed) _held.Add(name); else _held.Remove(name);
+    }
+
+    void Send(uint flags, uint data)
+    {
+        var inp = new Input[1];
+        inp[0].type = INPUT_MOUSE;
+        inp[0].u.mi = new MouseInput { dwFlags = flags, mouseData = data };
+        SendInput(1, inp, Marshal.SizeOf(typeof(Input)));
+    }
+
+    void Move(double dx, double dy)
+    {
+        double gx = _profile.sensitivity * (_profile.flipH ? -1 : 1);
+        double gy = _profile.sensitivity * (_profile.flipV ? -1 : 1);
+        _fracX += dx * gx; _fracY += dy * gy;
+        int px = (int)_fracX, py = (int)_fracY;
+        if (px != 0 || py != 0)
+        {
+            POINT p;
+            if (GetCursorPos(out p)) SetCursorPos(p.x + px, p.y + py);
+            _fracX -= px; _fracY -= py;
+        }
+    }
+
+    internal void Report(Cf20Protocol.Report r)
+    {
+        Button("left", HasAction(r, "left"));
+        Button("right", HasAction(r, "right"));
+        Button("middle", HasAction(r, "middle"));
+        Button("back", HasAction(r, "back"));
+        if (HasAction(r, "scroll_up")) Send(MOUSEEVENTF_WHEEL, 120);
+        if (HasAction(r, "scroll_down")) Send(MOUSEEVENTF_WHEEL, unchecked((uint)-120));
+        if (HasAction(r, "recenter"))
+        {
+            _hasOrigin = false; _angles = null; _hasContact = false; _fracX = _fracY = 0;
+            SetCursorPos(GetSystemMetrics(0) / 2, GetSystemMetrics(1) / 2);
+        }
+        if (_mode == Cf20Settings.Mode.Air && r.hasAttitude)
+        {
+            var cur = new Cf20Protocol.Quat { w = r.w, x = r.x, y = r.y, z = r.z };
+            if (!_hasOrigin) { _origin = cur; _hasOrigin = true; }
+            var ang = Cf20Protocol.PointingAngles(Cf20Protocol.Relative(cur, _origin));
+            if (_angles == null) { _angles = ang; return; }
+            double dx = Remainder(ang[0] - _angles[0], 2 * Math.PI);
+            double dy = ang[1] - _angles[1];
+            double dist = Math.Sqrt(dx * dx + dy * dy);
+            if (dist < 0.0015) return;
+            _angles = ang;
+            if (dist < 0.48)
+            {
+                double gain = Math.Max(GetSystemMetrics(0), 800) / (50 * Math.PI / 180);
+                Move(dx * gain, -dy * gain);
+            }
+        }
+        else if (_mode == Cf20Settings.Mode.Touch)
+        {
+            if (r.hasTouch && _hasContact)
+            {
+                if (Math.Max(Math.Abs(r.touchX - _lastTouchX), Math.Abs(r.touchY - _lastTouchY)) < 64)
+                    Move((r.touchX - _lastTouchX) * 4.0, (r.touchY - _lastTouchY) * 4.0);
+            }
+            _hasContact = r.hasTouch; _lastTouchX = r.touchX; _lastTouchY = r.touchY;
+        }
+    }
+
+    bool HasAction(Cf20Protocol.Report r, string action)
+    {
+        var map = Cf20Settings.MappingFor(_mode);
+        return (_profile.ActiveActions(r.buttons, map) & LookupBit(action)) != 0;
+    }
+    int LookupBit(string action)
+    {
+        var map = Cf20Settings.MappingFor(_mode);
+        int b; return map.TryGetValue(action, out b) ? b : 0;
+    }
+    static double Remainder(double a, double b) { return a - Math.Floor(a / b + 0.5) * b; }
+
+    internal void Close()
+    {
+        foreach (var name in new List<string>(_held)) { try { Button(name, false); } catch { } }
+    }
+}
