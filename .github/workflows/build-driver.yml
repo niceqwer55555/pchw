@@ -169,6 +169,7 @@ jobs:
           # --check 在无真实头显的 runner 上会返回 1（属正常），仅验证 --mode 参数可解析、不抛异常
           & $one --check --mode cast --no-pause | Out-String | Write-Host
           Write-Host "CLI 冒烟测试完成（--check 退出码 $LASTEXITCODE 属正常：runner 无 VR 硬件）"
+          exit 0
 
       - name: 确定 Tag 名
         id: stamp
