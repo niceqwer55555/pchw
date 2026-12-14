@@ -116,10 +116,10 @@ internal sealed class MainForm : Form
 
     // ---------------- 控件 ----------------
     ListView lvDevices;
-    ComboBox cboSteamVr;
-    TextBox txtNolo, txtCf20;
+    ComboBox cboSteamVr, cboResMode;
+    static string _cf20Exe = "";
     CheckBox chkStartCf20, chkCf20Dual, chkStartSteamVr, chkSetDisplay, chkMove;
-    Button btnConnect, btnCheck, btnRefresh, btnBrowseVr, btnBrowseNolo, btnBrowseCf20, btnCf20Now;
+    Button btnConnect, btnCheck, btnRefresh, btnBrowseVr, btnCf20Now;
     TextBox txtLog;
     Label lblStatus;
 
@@ -131,8 +131,8 @@ internal sealed class MainForm : Form
     public MainForm()
     {
         Text = "HUAWEI VR Glass 启动器 (NOLO 方案)";
-        ClientSize = new Size(880, 800);
-        MinimumSize = new Size(896, 740);
+        ClientSize = new Size(880, 826);
+        MinimumSize = new Size(896, 766);
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Microsoft YaHei UI", 9F);
 
@@ -199,52 +199,22 @@ internal sealed class MainForm : Form
         lblVrHint.SetBounds(104, 78, 740, 18);
         grpVr.Controls.Add(lblVrHint);
 
-        // --- 外设 ---
+        // --- CF20 控制器（工具已随包集成，自动探测，无需手动选路径） ---
         var grpPeri = new GroupBox();
-        grpPeri.Text = "3. 运行环境（自动探测，可手动指定）";
+        grpPeri.Text = "3. CF20 控制器（工具已集成，自动探测）";
         grpPeri.SetBounds(12, 374, 856, 136);
         Controls.Add(grpPeri);
-
-        var lblNolo = new Label();
-        lblNolo.Text = "NOLO 目录(可选):";
-        lblNolo.SetBounds(10, 26, 90, 20);
-        grpPeri.Controls.Add(lblNolo);
-
-        txtNolo = new TextBox();
-        txtNolo.SetBounds(104, 23, 610, 24);
-        grpPeri.Controls.Add(txtNolo);
-
-        btnBrowseNolo = new Button();
-        btnBrowseNolo.Text = "浏览…";
-        btnBrowseNolo.SetBounds(722, 22, 124, 26);
-        btnBrowseNolo.Click += delegate { BrowseNoloDir(); };
-        grpPeri.Controls.Add(btnBrowseNolo);
-
-        var lblCf = new Label();
-        lblCf.Text = "CF20 工具:";
-        lblCf.SetBounds(10, 58, 90, 20);
-        grpPeri.Controls.Add(lblCf);
-
-        txtCf20 = new TextBox();
-        txtCf20.SetBounds(104, 55, 610, 24);
-        grpPeri.Controls.Add(txtCf20);
-
-        btnBrowseCf20 = new Button();
-        btnBrowseCf20.Text = "浏览…";
-        btnBrowseCf20.SetBounds(722, 54, 124, 26);
-        btnBrowseCf20.Click += delegate { BrowseFileInto(txtCf20, "选择 CF20-Controller.exe", "可执行文件 (*.exe)|*.exe|所有文件 (*.*)|*.*"); };
-        grpPeri.Controls.Add(btnBrowseCf20);
 
         chkStartCf20 = new CheckBox();
         chkStartCf20.Text = "连接时自动启动 CF20 控制器（并登记 Vive 模式驱动）";
         chkStartCf20.Checked = false;
-        chkStartCf20.SetBounds(104, 86, 400, 22);
+        chkStartCf20.SetBounds(104, 30, 400, 22);
         grpPeri.Controls.Add(chkStartCf20);
 
         chkCf20Dual = new CheckBox();
         chkCf20Dual.Text = "双手柄（两只 CF20 分别映射左/右手）";
         chkCf20Dual.Checked = false;
-        chkCf20Dual.SetBounds(510, 86, 210, 22);
+        chkCf20Dual.SetBounds(510, 30, 210, 22);
         chkCf20Dual.CheckedChanged += delegate
         {
             // 双手柄需要自动启动 CF20 控制器，勾选时联动打开。
@@ -254,57 +224,66 @@ internal sealed class MainForm : Form
 
         btnCf20Now = new Button();
         btnCf20Now.Text = "立即启动";
-        btnCf20Now.SetBounds(722, 82, 124, 26);
+        btnCf20Now.SetBounds(722, 26, 124, 26);
         btnCf20Now.Click += delegate { StartCf20Now(); };
         grpPeri.Controls.Add(btnCf20Now);
 
         var lblCfHint = new Label();
-        lblCfHint.Text = "路径留空/失效时会自动探测；CF20 支持「模拟 Vive / Xbox / 飞鼠 / 触摸板鼠标」四模式。双手柄模式需两只 CF20：实例①连右手、实例②（--hand left）连左手，SteamVR 中呈现左右两个 Vive 控制器。";
+        lblCfHint.Text = "CF20 工具已随包集成，启动时自动探测，无需手动指定路径。双手柄需两只 CF20：实例①连右手、实例②（--hand left）连左手，SteamVR 中呈现左右两个 Vive 控制器。";
         lblCfHint.ForeColor = Color.DimGray;
-        lblCfHint.SetBounds(12, 112, 830, 18);
+        lblCfHint.SetBounds(22, 66, 820, 32);
         grpPeri.Controls.Add(lblCfHint);
 
         // --- 选项 ---
         var grpOpt = new GroupBox();
         grpOpt.Text = "4. 显示选项";
-        grpOpt.SetBounds(12, 518, 856, 64);
+        grpOpt.SetBounds(12, 518, 856, 90);
         Controls.Add(grpOpt);
 
         chkSetDisplay = new CheckBox();
-        chkSetDisplay.Text = "强制设为 3200x1600@90";
+        chkSetDisplay.Text = "调整眼镜屏分辨率：";
         chkSetDisplay.Checked = true;
-        chkSetDisplay.SetBounds(10, 24, 260, 22);
+        chkSetDisplay.SetBounds(10, 24, 200, 22);
         grpOpt.Controls.Add(chkSetDisplay);
+
+        cboResMode = new ComboBox();
+        cboResMode.DropDownStyle = ComboBoxStyle.DropDownList;
+        cboResMode.Items.Add("自适应（自动挑最优模式）");
+        cboResMode.Items.Add("强制 3200x1600@90");
+        cboResMode.Items.Add("强制 1920x1080@60");
+        cboResMode.SelectedIndex = 0;
+        cboResMode.SetBounds(212, 21, 300, 24);
+        grpOpt.Controls.Add(cboResMode);
 
         chkMove = new CheckBox();
         chkMove.Text = "并把眼镜屏放到主屏右侧（避免鼠标移进 VR 画面后“消失”）";
         chkMove.Checked = true;
-        chkMove.SetBounds(280, 24, 540, 22);
+        chkMove.SetBounds(10, 56, 640, 22);
         grpOpt.Controls.Add(chkMove);
 
         // --- 按钮 ---
         btnConnect = new Button();
         btnConnect.Text = "连接 VR Glass";
         btnConnect.Font = new Font("Microsoft YaHei UI", 12F, FontStyle.Bold);
-        btnConnect.SetBounds(12, 594, 300, 48);
+        btnConnect.SetBounds(12, 620, 300, 48);
         btnConnect.Click += delegate { Connect(); };
         Controls.Add(btnConnect);
 
         btnCheck = new Button();
         btnCheck.Text = "仅体检";
-        btnCheck.SetBounds(324, 594, 120, 48);
+        btnCheck.SetBounds(324, 620, 120, 48);
         btnCheck.Click += delegate { RunCheck(); };
         Controls.Add(btnCheck);
 
         lblStatus = new Label();
         lblStatus.Text = "就绪";
-        lblStatus.SetBounds(460, 610, 408, 22);
+        lblStatus.SetBounds(460, 636, 408, 22);
         Controls.Add(lblStatus);
 
         // --- 日志 ---
         var grpLog = new GroupBox();
         grpLog.Text = "日志";
-        grpLog.SetBounds(12, 650, 856, 138);
+        grpLog.SetBounds(12, 676, 856, 138);
         grpLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(grpLog);
 
@@ -351,6 +330,8 @@ internal sealed class MainForm : Form
         public bool StartSteamVr { get; set; }
         public bool SetDisplay { get; set; }
         public bool MoveDisplay { get; set; }
+        // 分辨率策略：0=自适应(自动挑最优)、1=强制 3200x1600@90、2=强制 1920x1080@60
+        public int ResMode { get; set; }
         // 站立视线高度（米）：驱动上报的原始原点大致在头显处，地板要放到原点下方这个距离
         public double StandingHeight { get; set; }
     }
@@ -404,13 +385,11 @@ internal sealed class MainForm : Form
     {
         var c = ReadConfig();
 
-        // NOLO：配置有效就用，否则自动探测
+        // NOLO：配置有效就用，否则自动探测（界面不再提供路径选择）
         NoloRoot = ValidNolo(c.Nolo) ? c.Nolo.TrimEnd('\\') : DetectNoloRoot();
-        txtNolo.Text = NoloRoot;
 
-        // CF20：配置有效就用，否则自动探测
-        if (!string.IsNullOrEmpty(c.Cf20) && File.Exists(c.Cf20)) txtCf20.Text = c.Cf20;
-        else txtCf20.Text = DetectCf20();
+        // CF20 工具已随包集成：配置有效就用，否则自动探测，不再让用户手选路径
+        _cf20Exe = (!string.IsNullOrEmpty(c.Cf20) && File.Exists(c.Cf20)) ? c.Cf20 : DetectCf20();
 
         FillSteamVrCombo(c.SteamVr);
         chkStartCf20.Checked = c.StartCf20;
@@ -418,23 +397,23 @@ internal sealed class MainForm : Form
         chkStartSteamVr.Checked = c.StartSteamVr;
         chkSetDisplay.Checked = c.SetDisplay;
         chkMove.Checked = c.MoveDisplay;
+        cboResMode.SelectedIndex = (c.ResMode >= 0 && c.ResMode < cboResMode.Items.Count) ? c.ResMode : 0;
     }
 
     void SaveConfig()
     {
         try
         {
-            NoloRoot = txtNolo.Text.Trim().TrimEnd('\\');
-
             var c = new Config();
             c.SteamVr = cboSteamVr.Text.Trim();
             c.Nolo = NoloRoot;
-            c.Cf20 = txtCf20.Text.Trim();
+            c.Cf20 = _cf20Exe;
             c.StartCf20 = chkStartCf20.Checked;
             c.Cf20Dual = chkCf20Dual.Checked;
             c.StartSteamVr = chkStartSteamVr.Checked;
             c.SetDisplay = chkSetDisplay.Checked;
             c.MoveDisplay = chkMove.Checked;
+            c.ResMode = cboResMode.SelectedIndex >= 0 ? cboResMode.SelectedIndex : 0;
 
             var ser = new JavaScriptSerializer();
             string dir = Path.GetDirectoryName(ConfigPath);
@@ -443,25 +422,6 @@ internal sealed class MainForm : Form
             _cfg = c;
         }
         catch { }
-    }
-
-    void BrowseNoloDir()
-    {
-        using (var d = new FolderBrowserDialog())
-        {
-            d.Description = "选择 NOLO HOME 安装目录（目录里应有 NOLO_HOME.exe）";
-            if (ValidNolo(txtNolo.Text.Trim())) d.SelectedPath = txtNolo.Text.Trim();
-            if (d.ShowDialog(this) != DialogResult.OK) return;
-            if (!ValidNolo(d.SelectedPath))
-            {
-                MessageBox.Show("该目录下没有 NOLO_HOME.exe，请重新选择。", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-            txtNolo.Text = d.SelectedPath.TrimEnd('\\');
-            NoloRoot = txtNolo.Text;
-            SaveConfig();
-            RefreshDevices();
-        }
     }
 
     void FillSteamVrCombo(string prefer)
@@ -525,8 +485,9 @@ internal sealed class MainForm : Form
 
         // 进程
         AddRow(ProcAlive("NOLO_HOME") ? "运行中" : "未运行", "NOLO_HOME 追踪服务",
-               NoloRoot.Length > 0 ? NoloRoot : "未找到（可在第 3 组浏览指定）");
-        AddRow(ProcAlive("CF20-Controller") ? "运行中" : "未运行", "CF20 控制器", txtCf20.Text.Trim());
+               NoloRoot.Length > 0 ? NoloRoot : "未安装（可选）");
+        AddRow(ProcAlive("CF20-Controller") ? "运行中" : "未运行", "CF20 控制器",
+               _cf20Exe.Length > 0 ? _cf20Exe : "未找到（应随包放在 exe 同目录）");
 
         lvDevices.EndUpdate();
         if (glassItem != null) { glassItem.Selected = true; glassItem.Focused = true; glassItem.EnsureVisible(); }
@@ -555,12 +516,13 @@ internal sealed class MainForm : Form
         if (_glassDevice == null) { MessageBox.Show("未检测到 VR Glass，请检查线缆后刷新设备。", Text); return; }
 
         string vr = cboSteamVr.Text.Trim();
-        string cf = txtCf20.Text.Trim();
-        if (cf.Length == 0) { cf = DetectCf20(); txtCf20.Text = cf; }
+        string cf = _cf20Exe;
+        if (cf.Length == 0) cf = DetectCf20();
         bool doCf = chkStartCf20.Checked;
         bool doVr = chkStartSteamVr.Checked;
         bool doDisp = chkSetDisplay.Checked;
         bool doMove = chkMove.Checked;
+        int resMode = chkSetDisplay.Checked ? (cboResMode.SelectedIndex >= 0 ? cboResMode.SelectedIndex : 0) : -1;
 
         SaveConfig();
         SetBusy(true);
@@ -569,7 +531,7 @@ internal sealed class MainForm : Form
 
         var t = new Thread(delegate()
         {
-            int err = RunConnectFlow(vr, cf, doCf, chkCf20Dual.Checked, doVr, doDisp, doMove, Log);
+            int err = RunConnectFlow(vr, cf, doCf, chkCf20Dual.Checked, doVr, doDisp, doMove, resMode, Log);
             Log(err == 0 ? "=== 连接流程完成 ===" : "=== 连接完成，有 " + err + " 个警告（见上） ===");
             SetStatus(err == 0 ? "连接完成" : "连接完成，有 " + err + " 个警告");
             SetBusy(false);
@@ -601,7 +563,8 @@ internal sealed class MainForm : Form
             log("SteamVR: " + (vr.Length > 0 ? vr : "(未找到，回落到 steam://)"));
             log("CF20: " + (cf.Length > 0 ? cf : "(未找到)"));
 
-            int err = RunConnectFlow(vr, cf, c.StartCf20, c.Cf20Dual, c.StartSteamVr, c.SetDisplay, c.MoveDisplay, log);
+            int resMode = c.SetDisplay ? c.ResMode : -1;
+            int err = RunConnectFlow(vr, cf, c.StartCf20, c.Cf20Dual, c.StartSteamVr, c.SetDisplay, c.MoveDisplay, resMode, log);
             log(err == 0 ? "=== 连接流程完成 ===" : "=== 连接完成，有 " + err + " 个警告（见上） ===");
             log("错误数: " + err);
             File.WriteAllText(outFile, string.Join("\r\n", lines.ToArray()), new UTF8Encoding(false));
@@ -620,7 +583,7 @@ internal sealed class MainForm : Form
     }
 
     // 连接流程本体：GUI 与命令行 --connect 共用
-    internal static int RunConnectFlow(string vr, string cf, bool doCf, bool dual, bool doVr, bool doDisp, bool doMove, Action<string> log)
+    internal static int RunConnectFlow(string vr, string cf, bool doCf, bool dual, bool doVr, bool doDisp, bool doMove, int resMode, Action<string> log)
     {
         int err = 0;
         try
@@ -647,8 +610,8 @@ internal sealed class MainForm : Form
             EnsureNvidiaWhitelist(log);
 
             log("[3/6] VR Glass 显示模式");
-            if (doDisp) ApplyDisplayMode(log, doMove);
-            else log("    已跳过（未勾选强制分辨率）");
+            if (doDisp) ApplyDisplayMode(log, doMove, resMode);
+            else log("    已跳过（未勾选调整分辨率）");
 
             log("[4/6] SteamVR 外部驱动登记");
             CleanSafeModeBlocks(log);
@@ -821,9 +784,12 @@ internal sealed class MainForm : Form
         catch { return null; }
     }
 
-    static void ApplyDisplayMode(Action<string> log, bool move)
+    static void ApplyDisplayMode(Action<string> log, bool move, int resMode)
     {
-        log("    目标: " + TargetWidth + "x" + TargetHeight + "@" + TargetHz +
+        // resMode: 0=自适应(自动挑最优)，1=强制 3200x1600@90，2=强制 1920x1080@60
+        int wantW = TargetWidth, wantH = TargetHeight, wantHz = TargetHz;
+        if (resMode == 2) { wantW = 1920; wantH = 1080; wantHz = 60; }
+        log("    策略: " + (resMode == 0 ? "自适应" : ("强制 " + wantW + "x" + wantH + "@" + wantHz)) +
             (move ? "  位置 " + TargetX + "," + TargetY : ""));
 
         string dev = null;
@@ -833,20 +799,54 @@ internal sealed class MainForm : Form
             { dev = d.DeviceName; break; }
         if (dev == null) { log("    无 VR Glass 设备，跳过。"); return; }
 
-        var modes = new List<DEVMODE>();
+        // 枚举显示器提供的全部可用模式
+        var all = new List<DEVMODE>();
         for (int i = 0; ; i++)
         {
             var m = new DEVMODE();
             m.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
             if (!EnumDisplaySettings(dev, i, ref m)) break;
-            if (m.dmPelsWidth == TargetWidth && m.dmPelsHeight == TargetHeight) modes.Add(m);
+            if (m.dmPelsWidth > 0 && m.dmPelsHeight > 0) all.Add(m);
         }
-        if (modes.Count == 0)
-        { log("    该显示器未提供 " + TargetWidth + "x" + TargetHeight + " 模式，保持现状。"); return; }
+        if (all.Count == 0) { log("    该显示器未报告任何可用模式，保持现状。"); return; }
 
-        DEVMODE best = modes[0];
-        foreach (var m in modes)
-            if (Math.Abs(m.dmDisplayFrequency - TargetHz) < Math.Abs(best.dmDisplayFrequency - TargetHz)) best = m;
+        DEVMODE best;
+        if (resMode == 0)
+        {
+            // 自适应：优先 2:1 宽高比(VR 眼镜原生 3200x1600)，在其中选分辨率最高、其次刷新率最高。
+            // 没有 2:1 模式时退回全部模式里分辨率最高的。
+            var cands = new List<DEVMODE>();
+            foreach (var m in all)
+            {
+                double ratio = (double)m.dmPelsWidth / m.dmPelsHeight;
+                if (ratio >= 1.9 && ratio <= 2.1) cands.Add(m);
+            }
+            if (cands.Count == 0)
+            {
+                log("    未发现 2:1 比例的原生模式，按最高分辨率自动选择");
+                cands = all;
+            }
+            best = cands[0];
+            foreach (var m in cands)
+            {
+                long areaM = (long)m.dmPelsWidth * m.dmPelsHeight;
+                long areaB = (long)best.dmPelsWidth * best.dmPelsHeight;
+                if (areaM > areaB || (areaM == areaB && m.dmDisplayFrequency > best.dmDisplayFrequency))
+                    best = m;
+            }
+            log("    自适应选定: " + best.dmPelsWidth + "x" + best.dmPelsHeight + "@" + best.dmDisplayFrequency);
+        }
+        else
+        {
+            var modes = new List<DEVMODE>();
+            foreach (var m in all)
+                if (m.dmPelsWidth == wantW && m.dmPelsHeight == wantH) modes.Add(m);
+            if (modes.Count == 0)
+            { log("    该显示器未提供 " + wantW + "x" + wantH + " 模式，保持现状。"); return; }
+            best = modes[0];
+            foreach (var m in modes)
+                if (Math.Abs(m.dmDisplayFrequency - wantHz) < Math.Abs(best.dmDisplayFrequency - wantHz)) best = m;
+        }
 
         var cur = new DEVMODE();
         cur.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
@@ -1305,11 +1305,11 @@ internal sealed class MainForm : Form
     // ================= UI 辅助 =================
     void StartCf20Now()
     {
-        string exe = txtCf20.Text.Trim();
-        if (exe.Length == 0) { exe = DetectCf20(); txtCf20.Text = exe; }
+        string exe = _cf20Exe;
+        if (exe.Length == 0) { exe = DetectCf20(); _cf20Exe = exe; }
         bool dual = chkCf20Dual.Checked;
         if (!dual && ProcAlive("CF20-Controller")) { Log("CF20 已在运行。"); return; }
-        if (!File.Exists(exe)) { MessageBox.Show("找不到 CF20-Controller.exe，请先浏览指定路径。", Text); return; }
+        if (!File.Exists(exe)) { MessageBox.Show("找不到 CF20-Controller.exe（应随包放在 exe 同目录）。", Text); return; }
         StartCf20(exe, Log, dual);
         Log("提示：在 CF20 窗口里选择「飞鼠」或「触摸板」模式即可当键鼠用，无需连接 VR。");
         if (dual) Log("双手柄模式：请在两个窗口分别连接一只 CF20（标题标注左手/右手）。");
