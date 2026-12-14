@@ -229,3 +229,35 @@ huaweicv1pro 已进入 Init 但 30 秒未完成：检查眼镜 USB-C 握手 / NO
 - 驱动在当前仓库状态是已打补丁版，CLI 输出「驱动补丁：NVAPI 无限重试已修补，跳过」。
 
 结论：三模式之间的 6 个切换方向全部通过；旧模式进程（含投屏 HwVRDesktop、6DoF HwPCVRAssistant、3DoF holder）均被可靠清理，驱动登记与加载项随模式正确切换。
+
+## 十三、玩家身高 170cm + GUI 点选切换验证（v3.2.5）
+
+### 修复：身高设置从未生效
+- 旧 `EnsureStandingHeight` 只写 `%LOCALAPPDATA%\openvr\config\chaperone_info.vrchap`，该目录在本机不存在；
+  SteamVR 真正读取的是 `openvrpaths.vrpath` 的 config 登记目录（本机 `D:/Program Files\Steam\config\chaperone_info.vrchap`）。
+- 改为遍历 config 数组找真实存在的 chaperone 再写 standing.translation = 0,+1.70,0。
+- CLI `VrGlassOneClick.cs` 原本完全没有身高逻辑，3DoF 分支补上 `EnsureStandingHeight()`，与 GUI 一致。
+- Valve 开发者文档的 steamvr.vrsettings 模板里没有身高键；"玩家身高/地板"确实存于 chaperone_info.vrchap 的 standing。
+
+### GUI 界面点选验证（Win32 BM_CLICK 触发 RadioButton.CheckedChanged）
+用 ctypes 枚举 VrGlassLauncher 主窗口子控件，对三个模式 RadioButton 发 BM_CLICK，
+以配置文件 Mode 字段与 steamvr.vrsettings 的 enable 状态判定：
+
+| 点选模式 | 配置 Mode | huaweicv1pro | cf20vive | huaweiVR |
+| --- | --- | --- | --- | --- |
+| 6DoF | 1 | 关 | 关 | 开 |
+| 投屏 | 2 | 关 | 关 | 关 |
+| 3DoF | 0 | 开 | 开 | 关 |
+
+加载项随 GUI 模式切换全部正确。
+
+点选回 3DoF 后点"连接 VR Glass"：chaperone standing 由 `[0,0,-1.5]` 变为 `[0,1.7,0]`。
+GUI 内置 `--connect` 日志进一步确认：
+
+```
+模式加载项[3DoF]已符合（无需改动）
+玩家身高已设为 170cm（standing 零点 0,+1.70,0）
+错误数: 0
+```
+
+结论：3DoF 玩家身高 170cm 真正写入 SteamVR 配置；加载项随 GUI 点选三模式正确切换。
