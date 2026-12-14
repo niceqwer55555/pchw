@@ -293,8 +293,9 @@ jobs:
           # 用 git ls-files 导出已跟踪源码，排除二进制/产物扩展名，保留目录结构
           Push-Location $repoRoot
           $excludes = @('.exe','.dll','.zip','.7z','.001','.pdb','.obj','.o','.pyc','.png','.jpg','.jpeg')
-          git ls-files -z | ForEach-Object {
-            $rel = $_
+          # 注意：不能用 -z（NUL 分隔），PowerShell 管道会保留 NUL 导致非法路径；按行读即可
+          git -c core.quotePath=false ls-files | ForEach-Object {
+            $rel = $_.TrimEnd("`r")
             if ([string]::IsNullOrEmpty($rel)) { return }
             $ext = [IO.Path]::GetExtension($rel).ToLowerInvariant()
             if ($excludes -contains $ext) { return }
