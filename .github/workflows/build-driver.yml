@@ -70,8 +70,8 @@ jobs:
           $csc = "C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe"
           $fx = Split-Path -Parent $csc
           # 定位 Windows SDK 的 winmd 与 .NETCore 的 WindowsRuntime 互操作程序集
-          $winmd = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\UnionMetadata" -Filter Windows.winmd -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
-          $wrt = Get-ChildItem "C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETCore" -Filter System.Runtime.WindowsRuntime.dll -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          $winmd = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\UnionMetadata" -Filter Windows.winmd -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\Facade\\' } | Sort-Object FullName -Descending | Select-Object -First 1
+          $wrt = Get-ChildItem "C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework" -Filter System.Runtime.WindowsRuntime.dll -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
           Write-Host "winmd: $($winmd.FullName)"
           Write-Host "wrt:   $($wrt.FullName)"
           if (-not $winmd -or -not $wrt) { throw "缺少 WinRT 引用程序集" }
