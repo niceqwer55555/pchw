@@ -866,6 +866,9 @@ internal sealed partial class MainForm : Form
         public string SteamVr6Dof { get; set; }
         public bool UseCustomVr6Dof { get; set; }
         public string Nolo { get; set; }
+        // 默认不启动 NOLO_HOME：驱动所需共享内存由启动器伪造，驱动登记也由启动器接管。
+        // 仅当旧环境确实依赖它的追踪服务时，才在配置里显式打开。
+        public bool StartNolo { get; set; }
         public string Cf20 { get; set; }
         public bool StartCf20 { get; set; }
         // 双手柄模式：启动两个 CF20 控制器实例，一只映射左手、一只映射右手。
@@ -1268,7 +1271,8 @@ internal sealed partial class MainForm : Form
             else
             {
                 if (doCf) StartCf20(cf, log, dual); else log("    已跳过 CF20 启动");
-                StartNoloHome(log);
+                if (ReadConfig().StartNolo) StartNoloHome(log);
+                else log("    已跳过 NOLO_HOME：共享内存由启动器伪造，驱动登记由启动器接管");
                 // NOLO_HOME 启动时会改写 openvrpaths.vrpath 的 external_drivers，
                 // 把上面登记的 huaweicv1pro/cf20vive 挤掉、换回它自己的 NoloAllDrivers 驱动，
                 // 导致 SteamVR 只加载 NOLO 官方驱动（还会被 block）→ 找不到头显 → 108。

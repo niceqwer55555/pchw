@@ -1633,7 +1633,8 @@ internal static class Program
   --dry-run          演练：打印将要执行的改动
   --no-display       不修改分辨率
   --move             额外把 VR Glass 显示器移到 0,-1600
-  --no-nolo          不启动 NOLO_HOME.exe（仅 3DoF 相关）
+  --no-nolo          不启动 NOLO_HOME.exe（默认行为，仅 3DoF 相关）
+  --with-nolo        显式启动 NOLO_HOME.exe（兼容旧环境）
   --no-steamvr       不启动 SteamVR
   --steamvr-dir DIR  指定 SteamVR 目录（6DoF 自定义版本用；含 bin\win64\vrmonitor.exe）
   --unregister       从 SteamVR 移除当前模式的驱动登记
@@ -1645,6 +1646,9 @@ internal static class Program
     sealed class Options
     {
         public bool Check, DryRun, NoDisplay, Move, NoNolo, NoSteamVr, Unregister, NoPause, Help, NoElevate;
+        // NOLO_HOME 已非必需：启动器自己伪造驱动所需的 ALVR 共享内存并接管驱动登记。
+        // 默认不启动；只有显式 --with-nolo 才拉起（兼容需要它做追踪的旧环境）。
+        public bool NoNolo = true;
         // 内部用：由主进程拉起的共享内存持有者，主进程退出后仍维持驱动所需映射
         public bool HoldNolo;
         public string SteamVrDir = "";
@@ -1661,6 +1665,7 @@ internal static class Program
                     case "--no-display": NoDisplay = true; break;
                     case "--move": Move = true; break;
                     case "--no-nolo": NoNolo = true; break;
+                    case "--with-nolo": NoNolo = false; break;
                     case "--no-steamvr": NoSteamVr = true; break;
                     case "--steamvr-dir":
                         if (i + 1 < a.Length) SteamVrDir = a[++i];

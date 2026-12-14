@@ -153,6 +153,20 @@ Driver 'huaweicv1pro' failed to load / load_drivers in huaweicv1pro after 21.33s
 
 结论：自动补丁、驱动登记恢复、共享内存伪造三条链路都通了，21 秒卡点不再出现。
 
+### NOLO_HOME 已非必需（v3.2.3 实测）
+
+之前「脱离 NOLO_HOME 不可行」的结论来自早期阶段（当时还没伪造共享内存）。
+现在用 `VrGlassOneClick.exe --mode 3dof --no-nolo` 实测：
+
+- 启动器自行伪造 `ALVR_DRIVER_FILEMAPPING_*` 并接管 `external_drivers`；
+- `01:11:07.322` `vrmonitor: Transition from 'Connecting' to 'Ready'`；
+- vrserver / vrmonitor / vrcompositor / vrdashboard 全部运行，全程没有 NOLO_HOME 进程。
+
+因此默认策略已改为**不启动 NOLO_HOME**：
+
+- CLI：默认等价 `--no-nolo`，需要时显式 `--with-nolo`；
+- GUI：配置新增 `StartNolo`（默认 `false`），只有显式打开才拉起。
+
 ### 实测中发现的报告误判（已修）
 
 CLI 的状态校验 `VerifySteamVr()` 只识别失败标志（`HmdNotFound` / safe mode / `HwSlamApi` 等），
