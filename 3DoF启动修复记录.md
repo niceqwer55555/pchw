@@ -261,3 +261,22 @@ GUI 内置 `--connect` 日志进一步确认：
 ```
 
 结论：3DoF 玩家身高 170cm 真正写入 SteamVR 配置；加载项随 GUI 点选三模式正确切换。
+
+### GUI 六方向连续切换（v3.2.5，07:43）
+
+用 `gui_switch_all.py`（ctypes BM_CLICK 点选 RadioButton）从 3DoF 出发走完全部六个方向，
+每步等后台清理线程写完后核对 Mode 与加载项：
+
+| # | 方向 | Mode | huaweicv1pro | cf20vive | huaweiVR | 结果 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 3DoF→投屏 | 2 | 关 | 关 | 关 | PASS |
+| 2 | 投屏→6DoF | 1 | 关 | 关 | 开 | PASS |
+| 3 | 6DoF→3DoF | 0 | 开 | 开 | 关 | PASS |
+| 4 | 3DoF→6DoF | 1 | 关 | 关 | 开 | PASS |
+| 5 | 6DoF→投屏 | 2 | 关 | 关 | 关 | PASS |
+| 6 | 投屏→3DoF | 0 | 开 | 开 | 关 | PASS |
+
+**6/6 方向通过**；全程 chaperone standing 保持 `[0,1.7,0]` 未被切换破坏。
+
+补充：GUI 投屏模式下点"启动投屏"未拉起 HwVRDesktop 进程（exe 在 `desktop-mode\HwVRDesktop.exe` 存在），
+属投屏启动路径的独立问题，与模式切换/加载项/身高逻辑无关；此前 CLI 投屏模式能正常启动 HwVRDesktop（第十二节）。
