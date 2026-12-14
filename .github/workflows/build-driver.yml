@@ -30,9 +30,26 @@ jobs:
           python-version: '3.11'
 
       - name: 安装 Zig 0.15.2
-        uses: mlugg/setup-zig@v1
-        with:
-          version: 0.15.2
+        shell: pwsh
+        run: |
+          # setup-zig@v1 使用旧文件名 zig-windows-x86_64-*，0.15.2 已改为
+          # zig-x86_64-windows-*，导致镜像 404。这里直接从官方 URL 下载并校验。
+          $ver = "0.15.2"
+          $url = "https://ziglang.org/download/$ver/zig-x86_64-windows-$ver.zip"
+          $expect = "3a0ed1e8799a2f8ce2a6e6290a9ff22e6906f8227865911fb7ddedc3cc14cb0c"
+          $zip = Join-Path $env:RUNNER_TEMP "zig-$ver.zip"
+          Write-Host "下载 $url"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $actual = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          if ($actual -ne $expect) { throw "Zig SHA256 校验失败: $actual" }
+          Write-Host "SHA256 校验通过: $actual"
+          $dest = Join-Path $env:RUNNER_TEMP "zig-$ver"
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          $zigExe = Get-ChildItem -Path $dest -Filter zig.exe -Recurse | Select-Object -First 1
+          if (-not $zigExe) { throw "解压后未找到 zig.exe" }
+          # 把 zig.exe 所在目录加入 PATH，后续步骤即可直接调用 zig
+          Add-Content -Path $env:GITHUB_PATH -Value $zigExe.Directory.FullName
+          Write-Host "zig.exe: $($zigExe.FullName)"
 
       - name: 校验工具链
         shell: pwsh
