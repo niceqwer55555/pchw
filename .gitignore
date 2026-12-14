@@ -2,6 +2,12 @@
 截图/
 1/VrGlassLauncher.exe
 
+# 运行时产生的帧转储（每次跑投屏都会变，不进仓库）
+desktop-mode/*.bmp
+
+# 驱动二进制补丁前的自动备份（运行时生成）
+driver/**/*.vrglass.bak
+
 # 本地工作记忆与运行时日志（不进仓库）
 .workbuddy/
 desktop-mode/*.log

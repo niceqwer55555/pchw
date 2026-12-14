@@ -246,6 +246,19 @@ internal sealed partial class MainForm : Form
     static MemoryMappedFile _noloMap;
     static MemoryMappedViewAccessor _noloView;
 
+    // 三种模式各自拉起、且会互相干扰的进程，统一在此登记。
+    // 3DoF: SteamVR 全套 + NOLO_HOME + CF20-Controller + GameVideoFilter/videoDirect
+    // 6DoF: SteamVR 全套 + HwPCVRAssistant（改写注册表 Path、占摄像头）
+    // 投屏: HwVRDesktop（独占眼镜屏）+ VRGlassCompositor/virtual_display
+    // 切换模式 / 连接前必须一次清干净，否则上一模式残留会抢占眼镜屏、端口或驱动槽位，
+    // 表现为新模式的 huaweicv1pro/huaweiVR 卡在 Init → watchdog → HmdNotFound(108)。
+    static readonly string[] ManagedProcessNames = {
+        "vrserver", "vrmonitor", "vrcompositor", "vrdashboard", "vrwebhelper", "vrstartup",
+        "VRGlassCompositor", "virtual_display",
+        "NOLO_HOME", "GameVideoFilter", "videoDirect", "CF20-Controller",
+        "HwPCVRAssistant", "HwVRDesktop"
+    };
+
     // VR Glass 驱动目录：优先用 exe 同目录随包分发的 driver\huaweicv1pro（约 4MB，免装 NOLO）
     static string NoloDriverDir
     {
@@ -292,6 +305,9 @@ internal sealed partial class MainForm : Form
     string _glassDevice;
     string _glassName;
     bool _busy;
+    // 模式切换清理：记录上一次应用的模式，避免 LoadConfig 初始化时误清理进程
+    int _lastAppliedMode = -1;
+    bool _formReady;
 
     // ================= 初始化 =================
     public MainForm()
@@ -593,6 +609,8 @@ internal sealed partial class MainForm : Form
 
         LoadConfig();
         RefreshDevices();
+        _formReady = true;   // 初始化完成后才允许 OnModeChanged 触发跨模式清理
+        _lastAppliedMode = CurrentMode();
 
         FormClosing += delegate
         {
@@ -729,16 +747,66 @@ internal sealed partial class MainForm : Form
         else rbMode3Dof.Checked = true;
     }
 
-    // 模式变更后：更新说明文案 / 控件可用性；SteamVR 加载项随模式即时切换（未运行时）。
+    // 模式变更后：更新说明文案 / 控件可用性；清理上一模式残留；SteamVR 加载项随模式即时切换（未运行时）。
     void OnModeChanged()
     {
+        int mode = CurrentMode();
         ApplyModeUi();
-        // 即时同步加载项：用户切换模块就是想让驱动组合跟着变，不必等到点「连接」。
+
         // 6DoF 自定义目录：同步当前模式实际选用的 SteamVR 运行目录，确保改对 steamvr.vrsettings。
-        _activeVrRuntime = PickSteamVrForMode(CurrentMode(), cboSteamVr != null ? cboSteamVr.Text.Trim() : "");
-        // SteamVR 运行中不能改 steamvr.vrsettings（会被写回覆盖），SetAddonsForMode 内部会跳过。
-        if (ReadConfig().AutoManageAddons) SetAddonsForMode(CurrentMode(), chkStartCf20.Checked, Log);
+        _activeVrRuntime = PickSteamVrForMode(mode, cboSteamVr != null ? cboSteamVr.Text.Trim() : "");
+        bool autoAddons = ReadConfig().AutoManageAddons;
+        bool doCf = chkStartCf20.Checked;
+
+        // 真正发生模式切换时，先清掉上一模式拉起的进程/服务/共享内存，避免跨模式干扰：
+        // 投屏残留的 HwVRDesktop 占着眼镜屏、6DoF 助手改写了注册表 Path、3DoF 残留的
+        // NOLO_HOME/CF20 占着端口和驱动槽位，都会让新模式的 huaweicv1pro/huaweiVR 卡 Init → 108。
+        // 加载项必须在进程清干净之后再写（SteamVR 运行中写会被退出时写回覆盖），故放进清理线程尾部。
+        // 初始化（SetModeRadio from LoadConfig）与连接流程进行中都不触发，避免自清或竞态。
+        bool switched = _formReady && _lastAppliedMode >= 0 && _lastAppliedMode != mode;
+        if (switched)
+        {
+            Log("=== 模式切换：" + ModeName(_lastAppliedMode) + " → " + ModeName(mode) + " ===");
+            if (_busy)
+                Log("    连接流程进行中，跳过自动清理；请等待完成或按提示手动退出旧模式。");
+            else
+                CleanupForModeSwitch(_lastAppliedMode, mode, autoAddons, doCf);
+        }
+        _lastAppliedMode = mode;
+
+        // 未切换（含初始化）：SteamVR 未运行时即时同步加载项。
+        if (!switched && autoAddons) SetAddonsForMode(mode, doCf, Log);
         SaveConfig();
+    }
+
+    // 切换模式时结束上一个模式遗留的全部 exe/服务，释放伪造的 NOLO 共享内存，再按新模式写加载项。
+    // 放到后台线程执行：CleanupSteamVrProcesses 最多重试 4 轮 ×2 秒，不能卡住 UI。
+    void CleanupForModeSwitch(int oldMode, int newMode, bool autoAddons, bool doCf)
+    {
+        Log("    清理【" + ModeName(oldMode) + "】残留进程（SteamVR / NOLO / CF20 / 助手 / 投屏）…");
+        SetBusy(true);
+        var t = new Thread(delegate()
+        {
+            try
+            {
+                // 先停内置 CF20 控制器（断开手柄、释放 UDP/Xbox），再结束外部 exe
+                try { if (_cf20 != null) _cf20.Stop(); } catch { }
+                int left = CleanupSteamVrProcesses(Log);
+                ReleaseNoloSharedMemory();
+                // 清残留崩溃标记：避免新模式启动被强制拉进安全模式
+                ClearCrashTimestamp(Log);
+                EnsureDriverInSafeModeWhitelist(newMode, Log);
+                // 进程已停，写新模式加载项不会被 SteamVR 退出时写回覆盖
+                if (autoAddons) SetAddonsForMode(newMode, doCf, Log);
+                Log(left == 0
+                    ? "    上一模式残留已清理干净，可以启动【" + ModeName(newMode) + "】。"
+                    : "    仍有 " + left + " 个进程无法结束（可能需重启系统）。");
+            }
+            catch (Exception e) { Log("    清理异常: " + e.Message); }
+            finally { SetBusy(false); }
+        });
+        t.IsBackground = true;
+        t.Start();
     }
 
     // 按当前模式调整界面提示与相关控件状态
@@ -1113,6 +1181,8 @@ internal sealed partial class MainForm : Form
             log("[0/6] 清理残留 SteamVR 进程与安全模式痕迹");
             CleanupSteamVrProcesses(log);
             ClearCrashTimestamp(log);
+            // 本模式驱动加入 safe mode 白名单，打破「卡一次→永久 safe mode→108」死循环
+            EnsureDriverInSafeModeWhitelist(mode, log);
 
             log("[1/6] 检测设备");
             if (glass == null) { log("    未发现 VR Glass 显示器"); err++; }
@@ -1143,6 +1213,7 @@ internal sealed partial class MainForm : Form
 
             // ===== 6DoF 模式：华为官方 huaweiVR 驱动（头显 + 原生左右手柄）=====
             bool is6 = (mode == MODE_6DOF);
+            if (!is6) EnsureDriverPatched(log);   // 3DoF：修补 huaweicv1pro 的 NVAPI 无限重试（必须在 SteamVR 加载驱动前）
             log("[4/6] SteamVR 外部驱动登记" + (is6 ? "（6DoF：huaweiVR）" : "（3DoF：huaweicv1pro + cf20vive）"));
             if (is6 && HuaweiVrDriverDir.Length > 0)
             {
@@ -1198,6 +1269,20 @@ internal sealed partial class MainForm : Form
             {
                 if (doCf) StartCf20(cf, log, dual); else log("    已跳过 CF20 启动");
                 StartNoloHome(log);
+                // NOLO_HOME 启动时会改写 openvrpaths.vrpath 的 external_drivers，
+                // 把上面登记的 huaweicv1pro/cf20vive 挤掉、换回它自己的 NoloAllDrivers 驱动，
+                // 导致 SteamVR 只加载 NOLO 官方驱动（还会被 block）→ 找不到头显 → 108。
+                // 必须在 NOLO_HOME 之后重新登记本模式驱动并剔除 NOLO 官方驱动。
+                if (reg != null)
+                {
+                    if (Directory.Exists(NoloDriverDir)) RegisterDriver(reg, NoloDriverDir, false, log);
+                    if (doCf)
+                    {
+                        string cfDriverAfter = Cf20DriverDir(cf);
+                        if (cfDriverAfter != null) RegisterDriver(reg, cfDriverAfter, false, log);
+                    }
+                    PruneStaleExternalDrivers(reg, NoloDriverDir, doCf ? Cf20DriverDir(cf) : null, log);
+                }
                 EnsureNoloSharedMemory(log);
                 EnsureStandingHeight(ReadConfig().StandingHeight, log);
             }
@@ -1451,6 +1536,49 @@ internal sealed partial class MainForm : Form
         }
     }
 
+    // 破解点（2026-12-15）：driver_huaweicv1pro.dll 的 CServerDriver 构造函数会调用 NVAPI
+    // 枚举显示器（懒加载 nvapi64.dll）。本机是 AMD GPU、系统无 nvapi64.dll，查询必失败；
+    // 而失败分支 `jne` 绕过了重试次数上限，每 1.5s 重试一次且永不退出，约 14 次后正好撞上
+    // SteamVR 的 21s watchdog，触发 safe mode 把 huaweicv1pro/cf20vive 一起拉黑 → 108。
+    // 补丁：把 `75 05`（jne +5）改成 `EB 22`（jmp 到循环出口），跳过 NVAPI 无限重试，
+    // 初始化耗时从 21.33s 降到 ~1.5s，之后 HMD 可正常注册（实测 Active HMD set to huaweicv1pro.disco）。
+    // 用特征码定位而非硬编码偏移，驱动升级后若匹配不到会安全跳过。
+    static void EnsureDriverPatched(Action<string> log)
+    {
+        string dir = NoloDriverDir;
+        if (string.IsNullOrEmpty(dir)) return;
+        string dll = Path.Combine(dir, @"bin\win64\driver_huaweicv1pro.dll");
+        if (!File.Exists(dll)) return;
+        try
+        {
+            byte[] sig = { 0x75, 0x05, 0x83, 0xFB, 0x03, 0x7E, 0x1D };
+            byte[] fix = { 0xEB, 0x22, 0x83, 0xFB, 0x03, 0x7E, 0x1D };
+            byte[] data = File.ReadAllBytes(dll);
+            int at = IndexOfBytes(data, fix, 0);
+            if (at >= 0) { log("    [驱动补丁] NVAPI 无限重试已修补，跳过"); return; }
+            at = IndexOfBytes(data, sig, 0);
+            if (at < 0) { log("    [驱动补丁] 未匹配特征码（驱动可能已升级），跳过"); return; }
+            string bak = dll + ".vrglass.bak";
+            if (!File.Exists(bak)) File.Copy(dll, bak, false);
+            Array.Copy(fix, 0, data, at, fix.Length);
+            File.WriteAllBytes(dll, data);
+            log("    [驱动补丁] 已修补 NVAPI 无限重试 @0x" + at.ToString("X") + "（21s→1.5s）");
+        }
+        catch (Exception e) { log("    [驱动补丁] 失败: " + e.Message); }
+    }
+
+    static int IndexOfBytes(byte[] hay, byte[] needle, int start)
+    {
+        for (int i = Math.Max(0, start); i + needle.Length <= hay.Length; i++)
+        {
+            bool ok = true;
+            for (int j = 0; j < needle.Length; j++)
+                if (hay[i + j] != needle[j]) { ok = false; break; }
+            if (ok) return i;
+        }
+        return -1;
+    }
+
     static void RegisterDriver(string vrpathreg, string dir, bool remove, Action<string> log)
     {
         if (!Directory.Exists(dir)) { log("    驱动目录不存在: " + dir); return; }
@@ -1659,6 +1787,56 @@ internal sealed partial class MainForm : Form
         if (n == 0) log("    无崩溃标记（不会强制进安全模式）");
     }
 
+    // 把本模式驱动加入 SteamVR safe mode 白名单（resources/safe_mode_driver_whitelist.json）。
+    // huaweicv1pro/huaweiVR/cf20vive 默认不在名单，一旦上次 watchdog abort 留下 crash 记录，
+    // SteamVR 进 safe mode 就只加载白名单驱动，本方案驱动必被 block → 108。
+    static void EnsureDriverInSafeModeWhitelist(int mode, Action<string> log)
+    {
+        var names = new List<string>();
+        if (mode == MODE_6DOF) names.Add("huaweiVR");
+        else { names.Add("huaweicv1pro"); names.Add("cf20vive"); }
+        var ser = new JavaScriptSerializer();
+        var dirs = new List<string>();
+        foreach (string rt in ReadPathArray("runtime")) if (!string.IsNullOrEmpty(rt)) dirs.Add(rt);
+        foreach (string s in SteamRoots())
+            if (!string.IsNullOrEmpty(s))
+                dirs.Add(Path.Combine(s, @"steamapps\common\SteamVR"));
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string rt in dirs)
+        {
+            if (!seen.Add(rt)) continue;
+            string f = Path.Combine(rt, @"resources\safe_mode_driver_whitelist.json");
+            try
+            {
+                if (!File.Exists(f)) continue;
+                var d = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(f));
+                if (d == null) continue;
+                object v;
+                if (!d.TryGetValue("drivers", out v)) continue;
+                var arr = v as System.Collections.IEnumerable;
+                if (arr == null || v is string) continue;
+                var list = new List<object>();
+                var have = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (object o in arr)
+                {
+                    string s = o as string;
+                    if (s == null) continue;
+                    list.Add(o); have.Add(s);
+                }
+                bool changed = false;
+                foreach (string nm in names)
+                    if (!have.Contains(nm)) { list.Add(nm); changed = true; }
+                if (!changed) continue;
+                d["drivers"] = list.ToArray();
+                string bak = f + ".vrglass.bak";
+                try { if (!File.Exists(bak)) File.Copy(f, bak, true); } catch { }
+                File.WriteAllText(f, ser.Serialize(d), new UTF8Encoding(false));
+                log("    已将本模式驱动加入 safe mode 白名单: " + string.Join(", ", names.ToArray()));
+            }
+            catch (Exception e) { log("    白名单更新失败(" + ShortDir(f) + "): " + e.Message); }
+        }
+    }
+
     static string ShortDir(string d)
     {
         int i = d.LastIndexOf('\\');
@@ -1694,13 +1872,11 @@ internal sealed partial class MainForm : Form
     // 否则残留进程会让下次连接被判为安全模式或抢占端口。
     static int StopRelatedServices()
     {
-        string[] names = { "vrserver", "vrmonitor", "vrcompositor", "vrdashboard", "vrwebhelper",
-                           "vrstartup", "NOLO_HOME", "GameVideoFilter", "videoDirect", "CF20-Controller" };
         int killed = 0;
         for (int round = 0; round < 3; round++)
         {
             int n = 0;
-            foreach (string name in names)
+            foreach (string name in ManagedProcessNames)
             {
                 Process[] ps;
                 try { ps = Process.GetProcessesByName(name); } catch { continue; }
@@ -1730,13 +1906,12 @@ internal sealed partial class MainForm : Form
     // 结束残留 SteamVR 进程：卡死的 vrserver 会让 SteamVR 一直判为安全模式、报 Hmd Not Found
     internal static int CleanupSteamVrProcesses(Action<string> log)
     {
-        string[] names = { "vrserver", "vrmonitor", "vrcompositor", "vrdashboard", "vrwebhelper", "VRGlassCompositor", "virtual_display" };
         int found = 0;
         int ghosts = 0;
         for (int round = 0; round < 4; round++)
         {
             int n = 0;
-            foreach (string name in names)
+            foreach (string name in ManagedProcessNames)
             {
                 Process[] ps;
                 try { ps = Process.GetProcessesByName(name); } catch { continue; }
@@ -1768,7 +1943,7 @@ internal sealed partial class MainForm : Form
         if (ghosts > 0) log("    另发现 " + ghosts + " 个已退出的空壳进程，已忽略（重启后自动消失）");
 
         int left = 0;
-        foreach (string name in names)
+        foreach (string name in ManagedProcessNames)
         {
             Process[] ps;
             try { ps = Process.GetProcessesByName(name); } catch { continue; }

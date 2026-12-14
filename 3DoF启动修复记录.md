@@ -1,0 +1,135 @@
+# 3DoF 启动卡 21 秒 —— NVAPI 死循环逆向与修复记录
+
+> 记录时间：2026-12-15 00:47
+> 环境：Windows，AMD Custom GPU 0405X（无 NVIDIA 驱动），SteamVR 2.18.4，驱动 `driver/huaweicv1pro/bin/win64/driver_huaweicv1pro.dll`
+> 结论：21.33 秒卡点来自驱动内部一条 **NVAPI 显示器枚举的无限重试循环**，已在二进制层打补丁修复并实测通过。
+
+---
+
+## 一、症状
+
+3DoF 模式启动 SteamVR 时，`vrserver.txt` 出现：
+
+```
+huaweicv1pro: ===============CServerDriver Init=========
+（卡 21 秒左右）
+Driver 'huaweicv1pro' failed to load / load_drivers in huaweicv1pro after 21.33s
+```
+
+随后触发 SteamVR watchdog → 进入 safe mode → 驱动被拉黑 → 客户端报 `Hmd Not Found (108)`。
+
+## 二、此前被排除的假设
+
+排查过程中先后验证并**证伪**了以下方向，记录在此避免重复试错：
+
+| 假设 | 结论 | 依据 |
+| --- | --- | --- |
+| 9944 视频流端口无人监听，驱动在等 Listener | 否 | `driver_huaweicv1pro.dll` 导入表**无 WS2_32**，无 `socket/connect/recv`，DLL 内不存在字符串 `9944`；视频流走共享内存而非 TCP 直连 |
+| `lowVersionDriver` 开关可跳过初始化 | 否 | 该字段读入后存于对象 `+0x354`，全 DLL 仅三处引用，全部落在 IMU 使能与 pose 输出分支，与网络/超时无关；且线上值本来就是 `true` |
+| 共享内存 / ZMQ 1314-1316 阻塞 | 否 | 共享内存缺失时会在 0.26 秒内抛 C++ 异常（`0x180008318`），不是 21 秒超时 |
+| `nolo_vr` 驱动本身卡 `load_drivers` | 部分成立但非本因 | 剔除它会丢失视频流服务；保留它会叠加耗时，但 21.33 秒的整数倍特征指向 1.5 秒轮询 |
+
+把 21.33 秒除以 1.5 得到约 14 次，这个整数倍特征是最终突破口。
+
+## 三、定位过程
+
+工具：`llvm-objdump` 反汇编 + 手写 PE 解析脚本（导入表 / 节表 / RVA→文件偏移 / 字符串交叉引用）。
+
+### 1. `CServerDriver::Init`（RVA 0x8690 起）
+
+打印 `===============CServerDriver Init=========` 后依次执行：
+
+- `0x8060`：`CreateFileMappingA` / `MapViewOfFile` 映射 `ALVR_DRIVER_FILEMAPPING_0B124897-7730-4B84-AA32-088E9B92851F`，`WaitForSingleObject(mutex, INFINITE)` 后拷贝 0x1000 字节；
+- `0x8695`：从共享内存 JSON 读取 `lowVersionDriver` → `this+0x354`；
+- `0x8794`：`Hmd.dll!createHmdDriver`；
+- `0x881e`–`0x884a`：**无限重试循环**。
+
+### 2. 死循环反汇编
+
+```asm
+18000881e: mov  edi, -1              ; edi = 上次查询结果
+180008823: mov  ebx, 0               ; ebx = 重试计数
+180008826: test edi, edi
+180008828: jne  0x18000882f          ; ← 失败直接重试，绕过次数上限
+18000882a: cmp  ebx, 3
+18000882d: jle  0x18000884c          ; 成功且 ≤3 次才退出
+18000882f: call 0x1800012c0          ; NVAPI 查询 displayIds（懒加载 nvapi64.dll）
+18000883b: mov  edi, eax
+18000883d: inc  ebx
+18000883f: mov  ecx, 0x5dc           ; Sleep(1500ms)
+180008844: call Sleep
+18000884a: jmp  0x180008826
+```
+
+失败分支的 `jne` 跳过了 `cmp ebx, 3` 的次数上限，因此**只要查询一直失败就永不退出**。
+
+### 3. 为什么本机必然失败
+
+`0x1800012c0` / `0x1200` / `0x1380` 三个显示查询函数都经懒加载器 `0x1800010e0` 取 `nvapi64.dll` 导出。本机是 AMD GPU，`C:\Windows\System32\nvapi64.dll` 不存在，懒加载返回空，查询恒失败 → 每 1.5 秒重试一次 → `21.33 ÷ 1.5 ≈ 14` 次后撞上 SteamVR watchdog 超时。
+
+## 四、根因
+
+**驱动把 NVAPI 当作必需依赖，且失败重试没有次数上限。** 在 NVIDIA 机器上首次查询即成功，永远不会进入该分支，所以原厂测试无法暴露此问题；AMD / 核显 / 无 NVIDIA 驱动的机器上必定卡到 watchdog 超时。
+
+## 五、补丁
+
+### 补丁点
+
+文件偏移 `0x7C28`（RVA `0x8828`）：
+
+```
+原始：75 05   →  jne 0x18000882f   （失败重试）
+修改：EB 22   →  jmp 0x18000884c   （直接跳出循环）
+```
+
+改写后即使 NVAPI 查询失败，也不再重试，Init 立即继续往下走。
+
+### 定位方式
+
+用特征码 `75 05 83 FB 03 7E 1D` 定位，而不是硬编码偏移：
+
+- 驱动升级后特征码不匹配 → 安全跳过，不会把文件改坏；
+- 首次修改时自动备份为 `driver_huaweicv1pro.dll.vrglass.bak`；
+- 重复执行幂等（已打过补丁的文件匹配不到原始特征码）。
+
+### 代码落点
+
+- `1/VrGlassLauncher.cs` → `EnsureDriverPatched()`，在 `[4/6] SteamVR 外部驱动登记` 之前调用；
+- `1/VrGlassOneClick.cs` → `EnsureDriverPatched()`，3DoF 模式驱动登记之前调用。
+
+## 六、实测验证（2026-12-15 00:44）
+
+`vrserver.txt` 关键时间线：
+
+```
+00:44:29.505  huaweicv1pro: ===============CServerDriver Init=========
+00:44:31.037  Driver 'huaweicv1pro' started activation        ← 1.53 秒（原 21.33 秒 abort）
+00:44:31.061  Active HMD set to huaweicv1pro.disco
+```
+
+其他观测点：
+
+- `vrmonitor: Transition from 'SteamVRSystemState_Connecting' to 'SteamVRSystemState_Ready'`
+- `vrcompositor: Startup Complete (1.94s)`
+- 无 watchdog、无 `blocked_by_safe_mode`、无 `Hmd Not Found (108)`、无 `Failed to query for displayIds`
+- `vrserver` / `vrmonitor` / `vrcompositor` / `vrdashboard` 全部 Responding
+
+## 七、回归方法
+
+1. 还原原始 DLL：把 `.vrglass.bak` 覆盖回 `driver_huaweicv1pro.dll`；
+2. 启动器跑 3DoF，`vrserver.txt` 应重新出现 ~21 秒 abort；
+3. 让启动器（或手工）重新打补丁，再跑一次应回到 ~1.5 秒激活。
+
+若要在无 NVIDIA 机器上验证补丁是否生效，只需看 `Init` 到 `started activation` 的时间差：**< 3 秒即成功，> 20 秒说明补丁未应用。**
+
+## 八、附带结论
+
+- 「剔除 `nolo_vr` 导致 9944 无监听」不再是阻塞点：`huaweicv1pro` 不连 9944，视频流走共享内存。
+- `lowVersionDriver:true` 是现状且无效，不要再当作开关尝试。
+- 驱动 Init 依赖 `ALVR_DRIVER_FILEMAPPING_*` 共享内存存在；缺失时会快速抛 C++ 异常（`0x180008318`），这也是判断共享内存是否就位的可靠信号。
+
+## 九、遗留事项
+
+1. 仓库内 `VrGlassLauncher.exe` / `VrGlassOneClick.exe` 仍是旧版（本机 `csc.exe` 被安全策略拦截，无法本地重编译），源码里的自动打补丁逻辑需等 CI 构建产物替换后才生效。
+2. 已手工打过补丁的 `driver_huaweicv1pro.dll` 可直接使用；重新分发未打补丁的驱动时，依赖启动器运行时自动打补丁。
+3. NVIDIA 机器上补丁为无害跳过（原逻辑首次即成功），不需要做条件判断。
