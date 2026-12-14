@@ -1724,17 +1724,25 @@ internal sealed partial class MainForm : Form
         }
     }
 
-    // SteamVR 的地板（站立零点）存在 %LOCALAPPDATA%\openvr\config\chaperone_info.vrchap 的 standing 变换里。
+    // SteamVR 的玩家身高/地板（站立零点）存在 chaperone_info.vrchap 的 standing.translation 里。
+    // 注意：真实文件由 openvrpaths.vrpath 的 config 登记（本机为 D:\Program Files\Steam\config），
+    // 旧代码只写 %LOCALAPPDATA%\openvr\config\（该目录不存在），导致身高设置从未生效。
     // 本驱动的原始原点大致落在头显处，地板等于原点就会浮在眼睛高度（看起来“地板在天上”）；
     // 实测该文件里 standing 的 Y 取正值才会把地板压到脚下，故写入 0,+StandingHeight,0。
     static void EnsureStandingHeight(double meters, Action<string> log)
     {
-        if (meters <= 0) { log("    地板高度设置为 0，跳过"); return; }
+        if (meters <= 0) { log("    玩家身高设置为 0，跳过"); return; }
         try
         {
-            string f = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                    @"openvr\config\chaperone_info.vrchap");
-            if (!File.Exists(f)) { log("    chaperone_info.vrchap 未生成，跳过地板高度（先跑一次 SteamVR 再连）"); return; }
+            // 优先写 openvrpaths 登记的 config 目录里真实存在的 chaperone，兜底旧路径。
+            var cands = new List<string>();
+            foreach (string dir in ReadPathArray("config"))
+                if (!string.IsNullOrEmpty(dir)) cands.Add(Path.Combine(dir, "chaperone_info.vrchap"));
+            cands.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                   @"openvr\config\chaperone_info.vrchap"));
+            string f = null;
+            foreach (string p in cands) { if (File.Exists(p)) { f = p; break; } }
+            if (f == null) { log("    chaperone_info.vrchap 未生成，跳过玩家身高（先跑一次 SteamVR 再连）"); return; }
             var ser = new JavaScriptSerializer();
             var root = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(f));
             object uObj;
@@ -1753,9 +1761,10 @@ internal sealed partial class MainForm : Form
                 uni["standing"] = st;
                 n++;
             }
-            if (n == 0) { log("    chaperone 无 standing 段，跳过地板高度"); return; }
+            if (n == 0) { log("    chaperone 无 standing 段，跳过玩家身高"); return; }
             File.WriteAllText(f, ser.Serialize(root), new UTF8Encoding(false));
-            log("    地板高度已设为 " + (meters * 100).ToString("0") + "cm（standing 零点 0,+" + meters.ToString("0.00") + ",0）");
+            log("    玩家身高已设为 " + (meters * 100).ToString("0") + "cm（standing 零点 0,+" + meters.ToString("0.00") + ",0）");
+            log("    写入: " + f);
         }
         catch (Exception e) { log("    设置地板高度失败: " + e.Message); }
     }

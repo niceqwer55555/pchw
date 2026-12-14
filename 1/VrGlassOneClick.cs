@@ -345,6 +345,8 @@ internal static class Program
             // huaweicv1pro 的 CServerDriver::Init 会读这个命名共享内存；
             // 没有它驱动会卡在 Init，最后 vrserver 报 HmdNotFound(108)。
             EnsureNoloSharedMemory();
+            // 3DoF：把 SteamVR 玩家身高（chaperone standing 零点）设为 170cm，与 GUI 一致。
+            if (!opt.DryRun) EnsureStandingHeight();
         }
 
         if (!opt.NoSteamVr)
@@ -1310,6 +1312,49 @@ internal static class Program
             }
         }
         catch { }
+    }
+
+    // 3DoF 玩家身高：写 openvrpaths 登记的 config 目录里真实存在的 chaperone_info.vrchap，
+    // standing.translation = 0,+1.70,0（该驱动原点在头显处，Y 取正值才把地板压到脚下）。
+    // 旧实现只写 %LOCALAPPDATA%\openvr\config\（不存在），身高从未生效。
+    static void EnsureStandingHeight()
+    {
+        const double meters = 1.70;
+        try
+        {
+            var cands = new List<string>();
+            foreach (string dir in ReadPathArray("config"))
+                if (!string.IsNullOrEmpty(dir)) cands.Add(Path.Combine(dir, "chaperone_info.vrchap"));
+            cands.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                   @"openvr\config\chaperone_info.vrchap"));
+            string f = null;
+            foreach (string p in cands) { if (File.Exists(p)) { f = p; break; } }
+            if (f == null) { Console.WriteLine("    玩家身高：chaperone_info.vrchap 未生成，跳过"); return; }
+
+            var ser = new JavaScriptSerializer();
+            var root = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(f));
+            object uObj;
+            if (root == null || !root.TryGetValue("universes", out uObj) || uObj == null)
+            { Console.WriteLine("    玩家身高：chaperone 解析失败，跳过"); return; }
+            int n = 0;
+            foreach (object u in (uObj as System.Collections.IEnumerable) ?? new object[0])
+            {
+                var uni = u as Dictionary<string, object>;
+                if (uni == null) continue;
+                object sObj;
+                Dictionary<string, object> st = null;
+                if (uni.TryGetValue("standing", out sObj)) st = sObj as Dictionary<string, object>;
+                if (st == null) st = new Dictionary<string, object>();
+                st["translation"] = new object[] { 0.0, meters, 0.0 };
+                uni["standing"] = st;
+                n++;
+            }
+            if (n == 0) { Console.WriteLine("    玩家身高：chaperone 无 standing 段，跳过"); return; }
+            File.WriteAllText(f, ser.Serialize(root), new UTF8Encoding(false));
+            Console.WriteLine("    玩家身高已设为 " + (meters * 100).ToString("0") + "cm（standing 零点 0,+1.70,0）");
+            Console.WriteLine("    写入: " + f);
+        }
+        catch (Exception e) { Console.WriteLine("    玩家身高设置失败: " + e.Message); }
     }
 
     static bool EnsureNoloSharedMemory()
