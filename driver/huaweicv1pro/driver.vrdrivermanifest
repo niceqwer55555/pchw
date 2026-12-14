@@ -1,0 +1,11 @@
+{
+	"alwaysActivate": true,
+	"name" : "huaweicv1pro",
+	"directory" : "",
+	"resourceOnly" : false,
+
+	"hmd_presence" :
+	[
+		"*.*"
+	]
+}

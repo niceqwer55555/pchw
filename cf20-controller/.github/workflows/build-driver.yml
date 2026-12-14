@@ -1,0 +1,119 @@
+name: 编译并发布双手柄驱动
+
+# 手动触发：在 Actions 页面点 "Run workflow" 即可。
+# 每次运行会重新编译 OpenVR 驱动，并以 UTC 时间戳命名 tag，发布一个 Release。
+on:
+  workflow_dispatch:
+    inputs:
+      tag_prefix:
+        description: 'Tag 前缀（时间戳会自动追加）'
+        required: false
+        default: 'cf20-driver'
+
+# 如需推送代码时自动编译，取消下面注释（会为每次 push 建一个 Release）：
+# on:
+#   push:
+#     branches: [main]
+
+permissions:
+  contents: write   # 创建 tag / Release / 上传附件所需
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 安装 Zig 0.15.2
+        uses: mlugg/setup-zig@v1
+        with:
+          version: 0.15.2
+
+      - name: 校验工具链
+        shell: pwsh
+        run: |
+          python --version
+          zig version
+
+      - name: 下载并校验 OpenVR 头文件
+        shell: pwsh
+        run: python tools/fetch_deps.py openvr
+
+      - name: 编译双手柄驱动 DLL
+        shell: pwsh
+        run: .\tools\Build-Driver.ps1 -Zig zig -Python python
+
+      - name: 生成时间戳 Tag 名
+        id: stamp
+        shell: pwsh
+        run: |
+          $ts = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmss")
+          $prefix = "${{ inputs.tag_prefix }}"
+          if (-not $prefix) { $prefix = "cf20-driver" }
+          $tag = "$prefix-$ts"
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          Write-Host "本次 Tag: $tag"
+
+      - name: 打包驱动与安装说明
+        id: pack
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.stamp.outputs.tag }}"
+          $stage = "cf20vive-$tag"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+          Copy-Item "driver/cf20vive/bin/win64/driver_cf20vive.dll" "$stage/driver_cf20vive.dll"
+          Copy-Item "driver/cf20vive/driver.vrdrivermanifest" "$stage/driver.vrdrivermanifest"
+
+          @"
+          CF20 双手柄 OpenVR 驱动（自动编译版）
+          Tag: $tag
+          编译工具链: Zig 0.15.2 / x86_64-pc-windows-msvc
+
+          支持 hand=0(右手) / hand=1(左手) 两个 Vive 控制器，
+          对应 serial: CF20-VIVE-RIGHT / CF20-VIVE-LEFT。
+
+          ── 安装方法 ──
+          1. 退出 SteamVR。
+          2. 找到自定义 SteamVR 的驱动目录，例如：
+             <SteamVR>\drivers\cf20vive\
+             （若使用 VrGlassLite，则在其 CF20-Controller 包内的 driver\cf20vive\）
+          3. 用本目录里的两个文件覆盖：
+             driver_cf20vive.dll      -> bin\win64\driver_cf20vive.dll
+             driver.vrdrivermanifest  -> driver.vrdrivermanifest
+          4. 重新启动 SteamVR，确认出现两个 Vive 控制器。
+          5. 启动两只 CF20（一只默认右手，一只 --hand left），
+             或在 VrGlassLite 启动器勾选「双手柄」自动拉起两个实例。
+
+          注意：本驱动由源码编译，未包含 ViGEm / 蓝牙运行时依赖。
+          手柄连接仍由 Python 控制器 + bleak(Steam 端 WinRT BLE) 负责。
+          "@ | Set-Content -Path "$stage/README-安装说明.txt" -Encoding UTF8
+
+          $zip = "$stage.zip"
+          Compress-Archive -Path $stage -DestinationPath $zip -Force
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+          Get-Item $zip | Select-Object FullName, Length
+
+      - name: 创建 Release 并上传驱动包
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.stamp.outputs.tag }}
+          name: CF20 双手柄驱动 ${{ steps.stamp.outputs.tag }}
+          body: |
+            ## CF20 双手柄 OpenVR 驱动（自动编译）
+
+            由 GitHub Actions 使用 Zig 0.15.2 从 `driver/native/cf20_driver.cpp` 编译。
+
+            - 支持左右手两个 Vive 控制器（`CF20-VIVE-RIGHT` / `CF20-VIVE-LEFT`）
+            - 按帧中的 `hand` 字段分发姿态与按键
+            - 下载 `cf20vive-*.zip`，按包内说明覆盖到 SteamVR 驱动目录即可
+
+            > 编译环境：Windows / x86_64 / msvc ABI；OpenVR 头文件经 SHA-256 校验。
+          files: ${{ steps.pack.outputs.zip }}
+          fail_on_unmatched_files: true
