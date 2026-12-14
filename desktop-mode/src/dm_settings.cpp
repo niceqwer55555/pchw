@@ -307,6 +307,13 @@ void DmSettingsDefault(DmSettings* s) {
     s->eyeDx[0] = s->eyeDx[1] = 0.0f;
     s->eyeDy[0] = s->eyeDy[1] = 0.0f;
     s->keepMouseOut = 0;
+    // 光标方向默认：位置与图标都做上下镜像（GetCursorPos 的 y 与正立 uv.y 反向）
+    s->cursorFlipU = 0;
+    s->cursorFlipV = 1;
+    s->cursorIconFlipU = 0;
+    s->cursorIconFlipV = 1;
+    s->cursorOffU = 0.0f;
+    s->cursorOffV = 0.0f;
 
     // [mode]
     s->simYaw = 0.0f;
@@ -473,6 +480,12 @@ bool DmSettingsLoad(DmSettings* s) {
     s->eyeMirrorX[1] = DmReadInt(L"display", L"eye_mx_right", s->eyeMirrorX[1], ini);
     s->eyeMirrorY[1] = DmReadInt(L"display", L"eye_my_right", s->eyeMirrorY[1], ini);
     s->keepMouseOut = DmReadInt(L"display", L"keep_mouse_out", s->keepMouseOut, ini);
+    s->cursorFlipU = DmReadInt(L"display", L"cursor_flip_u", s->cursorFlipU, ini);
+    s->cursorFlipV = DmReadInt(L"display", L"cursor_flip_v", s->cursorFlipV, ini);
+    s->cursorIconFlipU = DmReadInt(L"display", L"cursor_icon_flip_u", s->cursorIconFlipU, ini);
+    s->cursorIconFlipV = DmReadInt(L"display", L"cursor_icon_flip_v", s->cursorIconFlipV, ini);
+    s->cursorOffU = DmReadFloat(L"display", L"cursor_off_u", s->cursorOffU, ini);
+    s->cursorOffV = DmReadFloat(L"display", L"cursor_off_v", s->cursorOffV, ini);
     s->eyeDx[0] = DmReadFloat(L"display", L"eye_dx_left", s->eyeDx[0], ini);
     s->eyeDy[0] = DmReadFloat(L"display", L"eye_dy_left", s->eyeDy[0], ini);
     s->eyeDx[1] = DmReadFloat(L"display", L"eye_dx_right", s->eyeDx[1], ini);
@@ -627,6 +640,12 @@ bool DmSettingsSave(const DmSettings* s) {
     DmWriteInt(L"display", L"eye_mx_right", s->eyeMirrorX[1], ini);
     DmWriteInt(L"display", L"eye_my_right", s->eyeMirrorY[1], ini);
     DmWriteInt(L"display", L"keep_mouse_out", s->keepMouseOut, ini);
+    DmWriteInt(L"display", L"cursor_flip_u", s->cursorFlipU, ini);
+    DmWriteInt(L"display", L"cursor_flip_v", s->cursorFlipV, ini);
+    DmWriteInt(L"display", L"cursor_icon_flip_u", s->cursorIconFlipU, ini);
+    DmWriteInt(L"display", L"cursor_icon_flip_v", s->cursorIconFlipV, ini);
+    DmWriteFloat(L"display", L"cursor_off_u", s->cursorOffU, ini);
+    DmWriteFloat(L"display", L"cursor_off_v", s->cursorOffV, ini);
     DmWriteFloat(L"display", L"eye_dx_left", s->eyeDx[0], ini);
     DmWriteFloat(L"display", L"eye_dy_left", s->eyeDy[0], ini);
     DmWriteFloat(L"display", L"eye_dx_right", s->eyeDx[1], ini);

@@ -18,7 +18,7 @@ cbuffer Frame : register(b0)
     float4 gRayX;     // 眼的右向量(xyz) + tanHalfX
     float4 gRayY;     // 眼的上向量(xyz) + tanHalfY
     float4 gFwd;      // 眼的前向量(xyz) + 背景模式
-    float4 gP;        // 亮度, linearToSrgb(1=FP16线性转sRGB), opaqueSource(1=忽略纹理Alpha), 保留
+    float4 gP;        // 亮度, linearToSrgb(1=FP16线性转sRGB), opaqueSource(1=忽略纹理Alpha), captureRot(采集纹理显示旋转)
     float4 gLens;     // 畸变 k1, k2, 1/缩放, 立体视差
     float4 gLens2;    // 官方: k3, k4, k5, d
     float4 gLens3;    // 官方: k0, scale, 模式(1=官方多项式), 保留
@@ -45,7 +45,15 @@ float4 PSQuad(VSOut i) : SV_TARGET
 {
     if (gUv.x < -0.5) return float4(gTint.rgb, gTint.a);   // 纯色矩形（校准图案/面板空间 UI）
     float2 uv = float2(lerp(gUv.x, gUv.z, i.uv.x), lerp(gUv.y, gUv.w, i.uv.y));
-    float4 c = gTex.Sample(gSamp, uv);
+    // 采集到的是 Windows 旋转【之前】的帧缓冲；桌面横屏但纹理是竖的（如 800x1280, orient=270）。
+    // 按显示方向把采样 UV 转回去，让画面在面板上横过来。
+    // 注意：只转桌面纹理采样；指针矩形 gCur 是正立显示空间坐标（来自 GetCursorPos/显示器rect），
+    // 指针图标纹理也是独立绘制的正图，二者都不参与旋转，仍在 uv 空间判断与采样。
+    float2 tuv = uv;
+    if (gP.w > 45.0f && gP.w < 135.0f)        tuv = float2(uv.y, 1.0f - uv.x);        // 90
+    else if (gP.w > 135.0f && gP.w < 225.0f)  tuv = float2(1.0f - uv.x, 1.0f - uv.y);  // 180
+    else if (gP.w > 225.0f && gP.w < 315.0f)  tuv = float2(1.0f - uv.y, uv.x);        // 270
+    float4 c = gTex.Sample(gSamp, tuv);
     if (gP.y > 0.5) {
         // R16G16B16A16_FLOAT（线性 scRGB）→ sRGB，避免暗部/灰阶被压成全黑
         float3 lin = max(c.rgb, 0.0);
@@ -54,10 +62,13 @@ float4 PSQuad(VSOut i) : SV_TARGET
         c.rgb = (lin <= 0.0031308) ? lo : hi;
     }
     if (gP.z > 0.5) c.a = 1.0;                             // 桌面画面恒不透明，不受 DWM alpha=0 影响
-    // 指针已合成进桌面：在桌面 UV 空间里叠加，跟着曲面一起弯
+    // 指针在正立显示空间（uv）里叠加，跟着曲面一起弯；不随桌面纹理旋转
     if (gCur.z > gCur.x && gCur.w > gCur.y &&
         uv.x >= gCur.x && uv.x <= gCur.z && uv.y >= gCur.y && uv.y <= gCur.w) {
         float2 cuv = (uv - gCur.xy) / (gCur.zw - gCur.xy);
+        // 图标纹理自身镜像（与位置镜像独立）：借 gEye2 的保留通道传标志。
+        if (gEye2.z > 0.5) cuv.x = 1.0 - cuv.x;
+        if (gEye2.w > 0.5) cuv.y = 1.0 - cuv.y;
         float4 cc = gCurTex.Sample(gSamp, cuv);
         c.rgb = lerp(c.rgb, cc.rgb, cc.a);
         c.a = max(c.a, cc.a);
@@ -667,7 +678,14 @@ void DmGfx::DrawQuad(const DmVert* verts, int n, ID3D11ShaderResourceView* srv, 
     c.rayX[0] = c.rayX[1] = c.rayX[2] = c.rayX[3] = 0;
     c.rayY[0] = c.rayY[1] = c.rayY[2] = c.rayY[3] = 0;
     c.fwd[0] = c.fwd[1] = c.fwd[2] = c.fwd[3] = 0;
-    c.p[0] = 1; c.p[1] = g_surfLinear; c.p[2] = g_surfOpaque; c.p[3] = 0;
+    c.p[0] = 1; c.p[1] = g_surfLinear; c.p[2] = g_surfOpaque; c.p[3] = g_captureRot;
+    // PSQuad 借 gEye2.z/w 传图标采样镜像标志；显式清零 eye/eye2/lens 避免栈脏值
+    memset(c.lens, 0, sizeof(c.lens));
+    memset(c.lens2, 0, sizeof(c.lens2));
+    memset(c.lens3, 0, sizeof(c.lens3));
+    memset(c.eye, 0, sizeof(c.eye));
+    memset(c.eye2, 0, sizeof(c.eye2));
+    c.eye2[2] = g_iconFlip[0]; c.eye2[3] = g_iconFlip[1];
     if (SUCCEEDED(ctx->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
         memcpy(ms.pData, &c, sizeof(c));
         ctx->Unmap(cb, 0);
@@ -681,9 +699,20 @@ void DmGfx::EndEye() {
 
 void DmGfx::SetCursorTexture(ID3D11ShaderResourceView* srv) { g_curSrv = srv; }
 
+void DmGfx::SetCursorIconFlip(int flipU, int flipV) {
+    g_iconFlip[0] = flipU ? 1.0f : 0.0f;
+    g_iconFlip[1] = flipV ? 1.0f : 0.0f;
+}
+
 void DmGfx::SetSurfaceMode(bool opaqueSource, bool linearToSrgb) {
     g_surfOpaque = opaqueSource ? 1.0f : 0.0f;
     g_surfLinear = linearToSrgb ? 1.0f : 0.0f;
+}
+
+void DmGfx::SetCaptureRotation(int rot) {
+    // 只认 0/90/180/270，其它值按 0 处理
+    if (rot == 90 || rot == 180 || rot == 270) g_captureRot = (float)rot;
+    else g_captureRot = 0.0f;
 }
 
 void DmGfx::SetCursorRect(float u0, float v0, float u1, float v1) {

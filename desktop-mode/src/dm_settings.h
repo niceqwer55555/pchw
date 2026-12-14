@@ -147,6 +147,13 @@ struct DmSettings {
     int   dumpFrame;            // >0 = 在第 N 帧把画面导出成 frame_dump.bmp
     int   outputEnabled;        // 0 = 无头模式（只渲染到内存，不出图）
     int   keepMouseOut;        // 1 = 鼠标不许进入眼镜那块屏
+    // 光标方向：位置镜像 + 图标镜像。图标默认跟随位置镜像，可用 icon_* 再异或微调。
+    int   cursorFlipU;          // 1 = 光标位置左右镜像
+    int   cursorFlipV;          // 1 = 光标位置上下镜像
+    int   cursorIconFlipU;      // 1 = 图标 U 再翻转（异或 cursorFlipU）
+    int   cursorIconFlipV;      // 1 = 图标 V 再翻转（异或 cursorFlipV）
+    float cursorOffU;           // 光标位置整体偏移（归一化，正=向右）
+    float cursorOffV;           // 光标位置整体偏移（归一化，正=向下）
     int   vsync;                // 1 = 跟显示器垂直同步；0 = 不等（画面不动/黑屏时用）
     int   exclusive;            // 1 = 独占全屏直出（绕过 DWM 合成）
     // [hotkeys]

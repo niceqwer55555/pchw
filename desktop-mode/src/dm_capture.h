@@ -32,8 +32,9 @@ struct DmCapture {
     ID3D11Texture2D* tex = NULL;
     ID3D11ShaderResourceView* srv = NULL;
     DXGI_FORMAT texFmt = DXGI_FORMAT_UNKNOWN;
-    uint32_t w = 0, h = 0;         // 实际采集到的纹理尺寸
+    uint32_t w = 0, h = 0;         // 实际采集到的纹理尺寸（旋转前的帧缓冲，可能是竖的）
     uint32_t monW = 0, monH = 0;   // 目标显示器的物理分辨率（首帧前即可用于宽高比）
+    int rotation = 0;              // DEVMODE.dmDisplayOrientation：0/90/180/270，显示时 Windows 才旋转
     int index = -1;
     int monitorCount = 0;
     std::wstring device;

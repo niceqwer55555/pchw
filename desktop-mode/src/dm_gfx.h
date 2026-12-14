@@ -80,7 +80,9 @@ struct DmGfx {
     void SetUv(float uMin, float vMin, float uMax, float vMax);
     void SetCursorRect(float u0, float v0, float u1, float v1);   // 指针在桌面 UV 里的矩形（0,0,0,0=无）
     void SetCursorTexture(ID3D11ShaderResourceView* srv);
+    void SetCursorIconFlip(int flipU, int flipV);                 // 图标采样时的左右/上下镜像（与位置镜像独立）
     void SetSurfaceMode(bool opaqueSource, bool linearToSrgb);    // 桌面恒不透明 / 浮点 HDR 转 sRGB
+    void SetCaptureRotation(int rot);                             // 采集纹理的显示旋转(0/90/180/270)，采样时补偿
     // 面板像素坐标画纯色矩形（校准图案）
     void FillRectPanel(float px, float py, float pw, float ph, float R, float G, float B, float A = 1.0f);
 
@@ -98,6 +100,8 @@ private:
     float g_cur[4] = {0, 0, 0, 0};
     float g_surfOpaque = 0.0f;
     float g_surfLinear = 0.0f;
+    float g_captureRot = 0.0f;     // 0/90/180/270（DMDO_xxx）
+    float g_iconFlip[2] = {0, 0};  // 图标采样镜像 [U,V]
     ID3D11ShaderResourceView* g_curSrv = NULL;
     void UpdateCB(const M4& vp, const float* tint, const float* uv,
                   const Vec3& rx, float tanX, const Vec3& uy, float tanY, const Vec3& fz, float bgMode);

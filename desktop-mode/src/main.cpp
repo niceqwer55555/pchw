@@ -786,7 +786,12 @@ static void RenderFrame(double dt) {
 
     uint32_t capW = g_cap.w ? g_cap.w : g_cap.monW;
     uint32_t capH = g_cap.h ? g_cap.h : g_cap.monH;
-    float aspect = (capW && capH) ? (float)capW / (float)capH : (16.0f / 9.0f);
+    // 采集到的是 Windows 旋转前的帧缓冲：横屏显示(1280x800)对应竖纹理(800x1280)。
+    // 90/270° 时把纹理宽高互换即为显示比例；采样端按 displayOrientation 旋转 UV。
+    bool capRot90 = (g_cap.rotation == 90 || g_cap.rotation == 270);
+    float aspect;
+    if (capRot90 && capW && capH) aspect = (float)capH / (float)capW;
+    else aspect = (capW && capH) ? (float)capW / (float)capH : (16.0f / 9.0f);
     // 屏幕形状只由桌面自身比例决定：切换 SBS/3D 模式不改变屏幕尺寸与朝向
     float uiAspect = aspect;
 
@@ -1018,22 +1023,61 @@ static void RenderFrame(double dt) {
                 float shift = g_st.parallax * (rightEye ? -1.0f : 1.0f);
                 u0 += shift; u1 += shift;
             }
-            // 指针合成：把指针纹理按它在桌面里的矩形交给着色器，跟着曲面一起弯
-            if (g_cap.curVisible && g_cap.curSrv && g_st.sbsMode == 0 && g_cap.w > 0 && g_cap.h > 0) {
-                float pw = (float)g_cap.curW / (float)g_cap.w;
-                float ph = (float)g_cap.curH / (float)g_cap.h;
-                float cu0 = g_cap.curU - (float)g_cap.curHotX / (float)g_cap.w;
-                float cv0 = g_cap.curV - (float)g_cap.curHotY / (float)g_cap.h;
+            // 指针合成：把指针纹理按它在桌面里的矩形交给着色器，跟着曲面一起弯。
+            // 位置 curU/curV 是相对显示器 rect（正立显示空间）归一化的；指针尺寸/热点
+            // 必须用同一 rect 的宽高做分母。旧代码用采集纹理 w/h（旋转屏上是 800x1280
+            // 竖的），与位置的横屏空间不一致 -> 指针变形、热点偏移、看起来方向不对。
+            float dispW = (float)(g_cap.rect.right - g_cap.rect.left);
+            float dispH = (float)(g_cap.rect.bottom - g_cap.rect.top);
+            if (dispW <= 0 || dispH <= 0) { dispW = (float)capW; dispH = (float)capH; }
+            if (g_cap.curVisible && g_cap.curSrv && g_st.sbsMode == 0) {
+                float pw = (float)g_cap.curW / dispW;
+                float ph = (float)g_cap.curH / dispH;
+                // GetCursorPos 的 x/y 轴方向经旋转屏采样补偿后，与正立显示空间 uv 不一致，
+                // 光标位置和图标图案都可能镜像。四个开关全部可热重载、相互独立：
+                //   cursor_flip_u/v   -> 光标【位置】左右/上下镜像
+                //   cursor_icon_flip_u/v -> 光标【图标图案】左右/上下镜像
+                // 位置镜像翻转坐标与热点偏移；图标镜像在着色器采样 cuv 时处理。
+                float curU = g_cap.curU;
+                float curV = g_cap.curV;
+                float hotX = (float)g_cap.curHotX / dispW;
+                float hotY = (float)g_cap.curHotY / dispH;
+                float pu = g_st.cursorFlipU ? (1.0f - curU) : curU;
+                float pv = g_st.cursorFlipV ? (1.0f - curV) : curV;
+                // 位置镜像后，热点在矩形内的偏移方向也要跟着镜像，否则图标整体错位半个身位。
+                float hx = g_st.cursorFlipU ? -hotX : hotX;
+                float hy = g_st.cursorFlipV ? -hotY : hotY;
+                // 整体位置校准（uv 空间，x 右 / y 下）：光标方向已对，只剩与真实
+                // 屏幕位置的固定偏差时用 cursor_off_u/v 微调，热重载即时生效。
+                float cu0 = pu - hx + g_st.cursorOffU;
+                float cv0 = pv - hy + g_st.cursorOffV;
                 g_gfx.SetCursorTexture(g_cap.curSrv);
+                g_gfx.SetCursorIconFlip(g_st.cursorIconFlipU, g_st.cursorIconFlipV);
                 g_gfx.SetCursorRect(cu0, cv0, cu0 + pw, cv0 + ph);
+                // 诊断：每 2 秒打印一次光标实际坐标，便于对照真实屏幕位置校准零点
+                {
+                    static ULONGLONG tCurLog = 0;
+                    ULONGLONG nowC = GetTickCount64();
+                    if (nowC - tCurLog > 2000) {
+                        tCurLog = nowC;
+                        DmLog("诊断:指针 raw=(%.3f,%.3f) 镜像后热点=(%.3f,%.3f) 矩形左上=(%.3f,%.3f) 尺寸=(%.3f,%.3f) 屏幕rect宽高=(%.0f,%.0f) 纹理=(%ux%u)",
+                              curU, curV, pu, pv, cu0, cv0, pw, ph, dispW, dispH, g_cap.w, g_cap.h);
+                    }
+                }
             } else {
                 g_gfx.SetCursorTexture(NULL);
                 g_gfx.SetCursorRect(0, 0, 0, 0);
             }
             g_gfx.SetUv(u0, v0, u1, v1);
             g_gfx.SetSurfaceMode(true, g_cap.texFmt == DXGI_FORMAT_R16G16B16A16_FLOAT);
+            // 主屏被设成 DMDO_270，采集到的是旋转前的 800x1280 竖帧缓冲。
+            // 眼镜屏实测（戴眼镜直接看，非面板抓帧）四档 0/90/180/270：90 正立。
+            // 采样补偿角 = (DMDO 角度 + 180) % 360；270 -> 90。
+            int needRot = (g_cap.rotation + 180) % 360;
+            g_gfx.SetCaptureRotation(needRot);   // 桌面纹理按显示方向旋转补偿
             g_gfx.DrawQuad(screenMesh.data(), (int)screenMesh.size(), g_cap.srv,
                            g_screenHidden ? 0.0f : g_st.opacity, false);
+            g_gfx.SetCaptureRotation(0);                 // 后续 HUD/提示/指针纹理不旋转
             g_gfx.SetSurfaceMode(false, false);
             g_gfx.SetCursorTexture(NULL);
             g_gfx.SetCursorRect(0, 0, 0, 0);

@@ -164,6 +164,15 @@ bool DmCapture::Start(ID3D11Device* d, ID3D11DeviceContext* c, int monitorIndex,
     monW = m.w;
     monH = m.h;
     rect = m.rect;
+    rotation = 0;
+    {
+        DEVMODEW rot = {0};
+        rot.dmSize = sizeof(rot);
+        if (EnumDisplaySettingsW(m.device.c_str(), ENUM_CURRENT_SETTINGS, &rot)) {
+            rotation = (int)rot.dmDisplayOrientation * 90;  // DMDO_xxx(0/1/2/3) -> 0/90/180/270°
+            DmLog("采集源显示方向：%d°（显示 %ux%u，采集纹理 %ux%u）", rotation, monW, monH, w, h);
+        }
+    }
 
     IDXGIDevice* dxdev = NULL;
     dev->QueryInterface(__uuidof(IDXGIDevice), (void**)&dxdev);

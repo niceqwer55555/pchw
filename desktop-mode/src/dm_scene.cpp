@@ -112,7 +112,19 @@ DmPose DmScene::Update(float dt, const Vec3& headPos, const Quat& headRot, const
         hoverValid = false;                 // 悬停模式需要重新摆位
     }
 
-    if (!st.followMode) {
+    if (st.followMode == 2) {
+        // 头锁（锁在眼前跟头转）：桌面朝向必须【完整等于】头部朝向，
+        // 因为相机 view 用的就是完整 g_headRot。旧的 PoseInFront 走欧拉分解，
+        // pitch 被钳 ±60°、keepLevel 清 roll，导致桌面朝向≠相机朝向 ->
+        // 左右跟着转、上下却漂移("只锁左右")。这里直接用四元数，上下左右全锁。
+        Quat tiltQ = QuatFromYawPitchRoll(0.0f, Rad(st.tiltDeg), 0.0f);
+        target.rot = QMul(headRot, tiltQ);          // tilt 默认 0
+        M4 R = M4FromQuat(target.rot);
+        target.pos = headPos + XformDir(R, Vec3(0.0f, 0.0f, -st.distance))
+                             + XformDir(R, Vec3(st.panX, st.panY, 0.0f));
+        shownValid = false;
+        transT = 1.0f;                              // 头锁即时跟随，跳过过渡避免俯仰滞后
+    } else if (!st.followMode) {
         // 悬停：位置和朝向都世界锁定
         if (!hoverValid) { hover = PoseInFront(headPos, headRot, st); hoverValid = true; }
         target = hover;
