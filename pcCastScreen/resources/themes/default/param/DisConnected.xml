@@ -1,0 +1,25 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Window shadowcorner="0,0,0,0" size="1368,892" caption="0,0,0,35" roundcorner="32,32" shadowattached="false">
+	<VBox bkcolor="listbox"> 
+		<VBox height="32">
+			<HBox name="cast_title" height="32">
+				<Label class="font12R_40white" textid="STRING_TIP" width="auto" valign="center" margin="16,0,0,0"/>
+				<HBox />
+				<Button name="minbtn" normalimage="ic_min_normal.png" width="48" height="32" pushedimage="ic_min_hover.png" hotimage="ic_min_hover.png"/>
+				<Button name="closebtn" normalimage="ic_close_normal.png" width="48" height="32" pushedimage="ic_close_hover.png" hotimage="ic_close_hover.png"/>
+			</HBox>
+		</VBox>
+		<VBox height="860">
+			<VBox />
+			<Label bkimage="ic_detect_fail.png" height="56" width="56" halign="center"/>
+			<Label class="font24B_86white" textid="STRING_DISCONNECT_NO_DEVICE" height="36" halign="center" margin="0,16,0,0"/>
+			<HBox height="24">
+				<HBox />
+				<Label class="font14R_60white" textid="STRING_DISCONNECT_RETRY"/>
+				<Button class="font14R_blue" name="frequent" textid="STRING_DISCONNECT_FREQUENTLY" normaltextcolor="lb_disk_tip" hottextcolor="hover" pushedtextcolor="push"/>
+				<HBox />
+			</HBox>
+			<VBox />
+		</VBox>
+	</VBox>
+</Window>

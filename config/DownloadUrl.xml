@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<DownloadUrl>
+	<Common>
+		<AccessoryUrl>https://query.hicloud.com/vr/v2/CheckEx.action?ruleAttr=true&lastest=true</AccessoryUrl>
+		<AppUrl>https://query.hicloud.com/vr/v2/Check.action?latest=true</AppUrl>
+		<PsiUrl>https://query.hicloud.com/sp_ard_common/v2/Check.action</PsiUrl>
+		<CPUDetail>https://consumer.huawei.com/cn/support/content/zh-cn15832920/</CPUDetail>
+		<GPUDetail>https://consumer.huawei.com/cn/support/content/zh-cn15832919/</GPUDetail>
+		<MicroSoft>https://support.microsoft.com/zh-cn/help/2977003/the-latest-supported-visual-c-downloads</MicroSoft>
+		<Support>https://consumer.huawei.com/cn/support/content/zh-cn00757271/</Support>
+		<Performance>https://store.steampowered.com/app/323910/SteamVR_Performance_Test/</Performance>
+		<frequent>https://consumer.huawei.com/cn/support/content/zh-cn00786587/</frequent>
+		<Steam>https://store.steampowered.com/about/</Steam>
+		<Huafen>https://cn.club.vmall.com/forum.php?mod=forumdisplay&fid=4301&filter=typeid&typeid=12137</Huafen>
+		<VRDataLine>https://www.vmall.com/product/10086437318260.html</VRDataLine>
+    </Common>
+</DownloadUrl>

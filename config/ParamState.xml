@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ParaSetting>
+    <Common>
+        <AutoStart>false</AutoStart>
+        <AutoDownLoad>true</AutoDownLoad>
+        <CloseMain>quit</CloseMain>
+        <Encoding>H264</Encoding>
+        <Quality>HD</Quality>
+        <Audio>true</Audio>
+        <Bitrate>30</Bitrate>
+    </Common>
+</ParaSetting>

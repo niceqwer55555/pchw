@@ -307,13 +307,15 @@ void DmSettingsDefault(DmSettings* s) {
     s->eyeDx[0] = s->eyeDx[1] = 0.0f;
     s->eyeDy[0] = s->eyeDy[1] = 0.0f;
     s->keepMouseOut = 0;
-    // 光标：桌面画面经采集旋转补偿后正立显示在 uv 空间，GetCursorPos 的 curU/curV 也是
-    // 同一正立空间，热点直接落在 (curU,curV) 即对齐 —— 默认不做任何镜像。
-    // flip/iconFlip 仅作为极端环境的手动兜底开关（需同步开，否则图案与热点反向）。
-    s->cursorFlipU = 0;
-    s->cursorFlipV = 0;
-    s->cursorIconFlipU = 0;
-    s->cursorIconFlipV = 0;
+    // 光标 180° 旋转补偿（必须开）：桌面纹理按 needRot=(rotation+180)%360 旋转采样，
+    // 而光标矩形 gCur 用【未旋转】的 uv 判断，两者恒定差 180°。GetCursorPos 的
+    // curU/curV 是逻辑桌面坐标，须旋转成 (1-curU,1-curV) 才与实际画面重合。
+    // flip_u/v=1 做位置 180° 旋转；iconFlip_u/v=1 让图标图案同步旋转保持正立。
+    // 二者必须配套（都开或都关），只开一个会导致图案与热点反向。
+    s->cursorFlipU = 1;
+    s->cursorFlipV = 1;
+    s->cursorIconFlipU = 1;
+    s->cursorIconFlipV = 1;
     s->cursorOffU = 0.0f;
     s->cursorOffV = 0.0f;
 

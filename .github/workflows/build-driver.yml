@@ -237,8 +237,14 @@ jobs:
           Copy-Item (Join-Path $repoRoot "desktop-mode\使用说明.md") (Join-Path $stage "投屏模式-使用说明.md")
           # 4a) 官方投屏模块：华为 PC VR 助手 v11 内置 PCCastScreen.exe + VR Glass 驱动安装器
           #     目录名必须是 pcCastScreen（HwPCVR.dll 内部硬编码 \PCCastScreen\... 加载依赖）
+          #     pcCastScreen\resources\ 下是 UI 布局 XML(global.xml/param/DisConnected.xml)与多语言
+          #     gdstrings.ini，PCCastScreen 启动必需，缺了会弹“缺少文件”。
           $pcCast = Join-Path $repoRoot "pcCastScreen"
           if (Test-Path $pcCast) { Copy-Item $pcCast (Join-Path $stage "pcCastScreen") -Recurse }
+          # 4a-2) 官方投屏参数配置：包根 config\（PCCastScreen.exe 用 ../config/ 引用，
+          #       含 setting.xml / ParamState.xml / DownloadUrl.xml 等），必须放在 exe 上一级。
+          $castCfg = Join-Path $repoRoot "config"
+          if (Test-Path $castCfg) { Copy-Item $castCfg (Join-Path $stage "config") -Recurse }
           # 4b) 6DoF 手柄姿态微调配置模板（首次应用时自动备份渲染模型到 pose_baseline\）
           $poseIni = Join-Path $repoRoot "pose.ini"
           if (Test-Path $poseIni) { Copy-Item $poseIni (Join-Path $stage "pose.ini") }
@@ -265,7 +271,8 @@ jobs:
           driver\huaweicv1pro\      3DoF 头显驱动（免装 NOLO，自动登记）
           driver\huaweiVR\          6DoF 官方驱动（SLAM + 原生左右手柄，自动登记）
           HwVRDesktop.exe           投屏程序-自研（桌面镜像直出，随包编译）
-          pcCastScreen\             投屏程序-官方（华为原生 PCCastScreen + VR Glass 驱动安装器）
+          pcCastScreen\             投屏程序-官方（华为原生 PCCastScreen + VR Glass 驱动安装器 + resources UI 资源）
+          config\                   官方投屏参数配置（setting.xml/ParamState.xml 等，PCCastScreen 必需）
           desktop_mode.ini          投屏配置（默认开启头动跟随）
           投屏模式-使用说明.md        投屏热键与配置说明
           pose.ini                  6DoF 手柄姿态偏移模板（左右手旋转/平移）
