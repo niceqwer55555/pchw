@@ -845,7 +845,7 @@ internal sealed partial class MainForm : Form
         }
         else if (mode == MODE_CAST)
         {
-            _lblModeDesc.Text = "投屏：HwVRDesktop 桌面镜像直出眼镜屏，不启动 SteamVR、禁用全部 VR 驱动；Ctrl+Alt+Home 回中，Ctrl+Alt+Q 退出。";
+            _lblModeDesc.Text = "投屏：自研 HwVRDesktop 或官方 PCCastScreen（在下方选择），直出眼镜屏，不启动 SteamVR、禁用全部 VR 驱动。";
             btnConnect.Text = "启动投屏";
         }
         else
@@ -905,6 +905,8 @@ internal sealed partial class MainForm : Form
         public int ResMode { get; set; }
         // 运行模式（三模块）：0=3DoF(NOLO头显+CF20) 1=6DoF(华为官方驱动+原生手柄) 2=投屏(桌面镜像)
         public int Mode { get; set; }
+        // 投屏引擎：0=自研 HwVRDesktop（默认），1=官方 PCCastScreen（华为原生投屏，需先装驱动）
+        public int CastEngine { get; set; }
         // 站立视线高度（米）：驱动上报的原始原点大致在头显处，地板要放到原点下方这个距离
         public double StandingHeight { get; set; }
     }
@@ -973,8 +975,14 @@ internal sealed partial class MainForm : Form
         chkSetDisplay.Checked = c.SetDisplay;
         chkMove.Checked = c.MoveDisplay;
         cboResMode.SelectedIndex = (c.ResMode >= 0 && c.ResMode < cboResMode.Items.Count) ? c.ResMode : 0;
+        if (rbCastOfficial != null)
+        {
+            rbCastOfficial.Checked = c.CastEngine == 1;
+            rbCastSelf.Checked = c.CastEngine != 1;
+        }
         SetModeRadio(c.Mode);
         ApplyModeUi();
+        UpdateCastDriverStatus();
     }
 
     void SaveConfig()
@@ -995,6 +1003,7 @@ internal sealed partial class MainForm : Form
             c.MoveDisplay = chkMove.Checked;
             c.ResMode = cboResMode.SelectedIndex >= 0 ? cboResMode.SelectedIndex : 0;
             c.Mode = CurrentMode();
+            c.CastEngine = (rbCastOfficial != null && rbCastOfficial.Checked) ? 1 : 0;
 
             var ser = new JavaScriptSerializer();
             string dir = Path.GetDirectoryName(ConfigPath);
@@ -2011,9 +2020,16 @@ internal sealed partial class MainForm : Form
         return false;
     }
 
-    // 投屏模式：启动 HwVRDesktop（桌面镜像直出眼镜屏）。返回错误计数。
+    // 投屏模式：按投屏引擎选择启动。返回错误计数。
+    //   CastEngine=1 → 官方 PCCastScreen（华为原生投屏）；
+    //   其余 → 自研 HwVRDesktop（桌面镜像直出眼镜屏）。
     static int StartCast(Action<string> log)
     {
+        if (ReadConfig().CastEngine == 1)
+        {
+            log("[5/6] 投屏引擎：官方 PCCastScreen");
+            return StartOfficialCast(log);
+        }
         string exe = CastExe;
         if (exe.Length == 0)
         {

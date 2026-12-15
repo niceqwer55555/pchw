@@ -74,6 +74,7 @@ jobs:
             --exclude='.github/workflows/*.zip' \
             --exclude='*.exe' --exclude='*.dll' \
             --exclude='*.zip' --exclude='*.7z' --exclude='*.001' \
+            --exclude='*.sys' --exclude='*.cat' --exclude='*.dds' --exclude='*.bmp' \
             --exclude='*.pdb' --exclude='*.obj' --exclude='*.o' \
             --exclude='__pycache__' --exclude='*.pyc' \
             --exclude='.pytest_cache' --exclude='node_modules' \

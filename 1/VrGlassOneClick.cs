@@ -296,8 +296,8 @@ internal static class Program
         {
             Console.WriteLine("[4] 投屏模式：同步 SteamVR 加载项（全部禁用）");
             SetAddonsForMode(MODE_CAST, opt.DryRun);
-            Console.WriteLine("[5] 启动桌面投屏 HwVRDesktop");
-            _errors += StartCast(opt.DryRun);
+            Console.WriteLine("[5] 启动桌面投屏" + (opt.OfficialCast ? "（官方 PCCastScreen）" : "（自研 HwVRDesktop）"));
+            _errors += StartCast(opt.DryRun, opt.OfficialCast);
             Console.WriteLine();
             Console.WriteLine(_errors == 0 ? "完成。" : "完成，但有 " + _errors + " 个警告（见上）。");
             return Pause(opt, _errors == 0 ? 0 : 1);
@@ -999,10 +999,18 @@ internal static class Program
         return list;
     }
 
-    // ---------------- 投屏模块：启动 HwVRDesktop ----------------
+    // ---------------- 投屏模块：启动 HwVRDesktop / 官方 PCCastScreen ----------------
 
-    static int StartCast(bool dry)
+    // 官方投屏目录与程序：<包根>\pcCastScreen\PCCastScreen.exe
+    static string OfficialCastExePath()
     {
+        string p = Path.Combine(ExeDir, "pcCastScreen", "PCCastScreen.exe");
+        return File.Exists(p) ? p : null;
+    }
+
+    static int StartCast(bool dry, bool official)
+    {
+        if (official) return StartOfficialCast(dry);
         string exe = CastExePath;
         if (exe == null) { Console.WriteLine("    未找到 HwVRDesktop.exe（应与启动器同目录）。"); return 1; }
         if (Process.GetProcessesByName("HwVRDesktop").Length > 0)
@@ -1019,6 +1027,35 @@ internal static class Program
             return 0;
         }
         catch (Exception e) { Console.WriteLine("    启动失败: " + e.Message); return 1; }
+    }
+
+    // 官方投屏：写注册表 Path 指向包根（满足 HwPCVR.dll 的 \PCCastScreen\... 依赖），再启动
+    static int StartOfficialCast(bool dry)
+    {
+        string exe = OfficialCastExePath();
+        if (exe == null) { Console.WriteLine("    未找到官方投屏 pcCastScreen\\PCCastScreen.exe；请确认组件已随包解压。"); return 1; }
+        if (Process.GetProcessesByName("PCCastScreen").Length > 0)
+        {
+            Console.WriteLine("    PCCastScreen 已在运行，不重复启动。");
+            return 0;
+        }
+        if (dry) { Console.WriteLine("    [演练] 将启动 " + exe); return 0; }
+        try
+        {
+            using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(HwPcvrRegKey))
+                k.SetValue("Path", ExeDir, Microsoft.Win32.RegistryValueKind.String);
+        }
+        catch (Exception e) { Console.WriteLine("    写注册表 Path 失败: " + e.Message); }
+        try
+        {
+            Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = Path.GetDirectoryName(exe), UseShellExecute = false });
+            Console.WriteLine("    已启动官方投屏 PCCastScreen.exe（华为原生桌面投屏直出眼镜屏）。");
+            string setup = Path.Combine(ExeDir, "pcCastScreen", "DriverSetUp", "DriverSetUp.exe");
+            if (File.Exists(setup))
+                Console.WriteLine("    若眼镜屏无画面，请先以管理员身份运行 pcCastScreen\\DriverSetUp\\DriverSetUp.exe 安装 VR Glass 驱动。");
+            return 0;
+        }
+        catch (Exception e) { Console.WriteLine("    启动官方投屏失败: " + e.Message); return 1; }
     }
 
     // ---------------- 步骤 6：启动进程 ----------------
@@ -1673,7 +1710,8 @@ internal static class Program
 用法: VrGlassOneClick.exe [--mode 3dof|6dof|cast] [选项]
   --mode 3dof        3DoF：NOLO huaweicv1pro 头显 + CF20 手柄（默认）
   --mode 6dof        6DoF：华为官方 huaweiVR 驱动（SLAM + 原生左右手柄）
-  --mode cast        投屏：HwVRDesktop 桌面镜像直出眼镜屏（不启动 SteamVR）
+  --mode cast        投屏：桌面镜像直出眼镜屏（不启动 SteamVR）
+                      默认自研 HwVRDesktop；加 --cast-engine official 用官方 PCCastScreen
 
 选项:
   --check            只体检，不改任何东西
@@ -1684,6 +1722,7 @@ internal static class Program
   --with-nolo        显式启动 NOLO_HOME.exe（兼容旧环境）
   --no-steamvr       不启动 SteamVR
   --steamvr-dir DIR  指定 SteamVR 目录（6DoF 自定义版本用；含 bin\win64\vrmonitor.exe）
+  --cast-engine official  投屏用官方 PCCastScreen（需先用 DriverSetUp.exe 安装 VR Glass 驱动）
   --unregister       从 SteamVR 移除当前模式的驱动登记
   --no-pause         结束不等待按键
   -h, --help         显示本帮助
@@ -1700,6 +1739,7 @@ internal static class Program
         public bool HoldNolo;
         public string SteamVrDir = "";
         public int Mode = MODE_3DOF;
+        public bool OfficialCast;   // --cast-engine official：用官方 PCCastScreen 投屏（需先装驱动）
         public Options(string[] a)
         {
             for (int i = 0; i < a.Length; i++)
@@ -1716,6 +1756,9 @@ internal static class Program
                     case "--no-steamvr": NoSteamVr = true; break;
                     case "--steamvr-dir":
                         if (i + 1 < a.Length) SteamVrDir = a[++i];
+                        break;
+                    case "--cast-engine":
+                        if (i + 1 < a.Length) OfficialCast = IsOfficialCast(a[++i]);
                         break;
                     case "--unregister": Unregister = true; break;
                     case "--no-pause": NoPause = true; break;
@@ -1739,6 +1782,12 @@ internal static class Program
             if (v == "6dof" || v == "6") return MODE_6DOF;
             if (v == "cast" || v == "投屏" || v == "2") return MODE_CAST;
             return MODE_3DOF;
+        }
+
+        static bool IsOfficialCast(string v)
+        {
+            v = (v ?? "").Trim().ToLowerInvariant();
+            return v == "official" || v == "官方" || v == "hw" || v == "1";
         }
     }
 

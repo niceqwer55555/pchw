@@ -141,7 +141,9 @@ jobs:
           $srcPanels = Join-Path $src "VrGlassLauncher.ModePanels.cs"   # 三模式专属设置面板（投屏/6DoF手柄+自定义SteamVR）
           if (-not (Test-Path $srcPanels)) { throw "缺少模式面板源码: $srcPanels" }
           $srcGameLib = Join-Path $src "VrGlassLauncher.GameLibrary.cs"  # 添加游戏到自定义 SteamVR（vrmanifest 注册）
+          $srcOfficialCast = Join-Path $src "VrGlassLauncher.OfficialCast.cs"  # 官方 PCCastScreen 投屏 + 驱动安装
           if (-not (Test-Path $srcGameLib)) { throw "缺少游戏库源码: $srcGameLib" }
+          if (-not (Test-Path $srcOfficialCast)) { throw "缺少官方投屏源码: $srcOfficialCast" }
           $srcOne = Join-Path $src "VrGlassOneClick.cs"
           # 内置 CF20 控制器源码（CF20_WINRT 打开 WinRT 蓝牙层）
           $cf20Sources = @(
@@ -152,7 +154,7 @@ jobs:
           )
 
           # 主启动器（WinForms GUI，32 位），含内置 CF20 蓝牙配对 + 三模式专属设置面板
-          & $csc /nologo /target:winexe /platform:x86 /optimize+ /define:CF20_WINRT /out:$outMain @refs $srcMain $srcPanels $srcGameLib @cf20Sources
+          & $csc /nologo /target:winexe /platform:x86 /optimize+ /define:CF20_WINRT /out:$outMain @refs $srcMain $srcPanels $srcGameLib $srcOfficialCast @cf20Sources
           if ($LASTEXITCODE -ne 0) { throw "VrGlassLauncher 编译失败 (exit $LASTEXITCODE)" }
 
           # 命令行一键启动器（控制台，32 位）——保持原样，不含 CF20 蓝牙
@@ -225,7 +227,11 @@ jobs:
           $dmIni = Join-Path $repoRoot "desktop-mode\desktop_mode.ini"
           if (Test-Path $dmIni) { Copy-Item $dmIni (Join-Path $stage "desktop_mode.ini") }
           Copy-Item (Join-Path $repoRoot "desktop-mode\使用说明.md") (Join-Path $stage "投屏模式-使用说明.md")
-          # 4a) 6DoF 手柄姿态微调配置模板（首次应用时自动备份渲染模型到 pose_baseline\）
+          # 4a) 官方投屏模块：华为 PC VR 助手 v11 内置 PCCastScreen.exe + VR Glass 驱动安装器
+          #     目录名必须是 pcCastScreen（HwPCVR.dll 内部硬编码 \PCCastScreen\... 加载依赖）
+          $pcCast = Join-Path $repoRoot "pcCastScreen"
+          if (Test-Path $pcCast) { Copy-Item $pcCast (Join-Path $stage "pcCastScreen") -Recurse }
+          # 4b) 6DoF 手柄姿态微调配置模板（首次应用时自动备份渲染模型到 pose_baseline\）
           $poseIni = Join-Path $repoRoot "pose.ini"
           if (Test-Path $poseIni) { Copy-Item $poseIni (Join-Path $stage "pose.ini") }
           # 5) 整合说明文档
@@ -250,7 +256,8 @@ jobs:
           driver.vrdrivermanifest    驱动清单
           driver\huaweicv1pro\      3DoF 头显驱动（免装 NOLO，自动登记）
           driver\huaweiVR\          6DoF 官方驱动（SLAM + 原生左右手柄，自动登记）
-          HwVRDesktop.exe           投屏程序（桌面镜像直出，随包编译）
+          HwVRDesktop.exe           投屏程序-自研（桌面镜像直出，随包编译）
+          pcCastScreen\             投屏程序-官方（华为原生 PCCastScreen + VR Glass 驱动安装器）
           desktop_mode.ini          投屏配置（默认开启头动跟随）
           投屏模式-使用说明.md        投屏热键与配置说明
           pose.ini                  6DoF 手柄姿态偏移模板（左右手旋转/平移）
@@ -262,6 +269,7 @@ jobs:
           [6DoF] 手柄姿态微调（左右手旋转/平移，写 pose.ini + 基准重算渲染模型 JSON）
                  + 6DoF 专用 SteamVR 目录（该模式隐藏通用目录，只在此处指定），为逆向 huaweiVR 驱动指定特定版本 SteamVR
           [投屏] 投屏设置：投影屏幕多选管理、距离/大小/曲面/透明度/亮度、背景(含双目透视)、3D、跟随
+                 + 投屏引擎切换（自研 HwVRDesktop / 官方 PCCastScreen）+「初始化安装 VR Glass 驱动」按钮
 
           ── 使用方法 ──
           0. 命令行一键启动（可选）：VrGlassOneClick.exe --mode 3dof|6dof|cast （--help 查看全部选项）
@@ -272,8 +280,11 @@ jobs:
              选好 SteamVR 目录（或留空自动探测），点「连接 VR Glass」。
           4. [6DoF] 确保 6DoF 套件（双目摄像头）已连；手柄用华为自带的原生左右手柄（非 CF20）；
              选好 SteamVR 目录，点「启动 6DoF VR」。
-          5. [投屏] 无需 SteamVR / 手柄；点「启动投屏」即可把 Windows 桌面画进眼镜。
-             热键：Ctrl+Alt+Home 回中、方向键平移、+/- 缩放、Ctrl+Alt+N 换屏、Ctrl+Alt+Q 退出。
+          5. [投屏] 无需 SteamVR / 手柄。默认自研 HwVRDesktop：点「启动投屏」即可把桌面画进眼镜；
+             热键 Ctrl+Alt+Home 回中、方向键平移、+/- 缩放、Ctrl+Alt+N 换屏、Ctrl+Alt+Q 退出。
+             官方投屏：面板「投屏引擎」选「官方 PCCastScreen」→ 先点「初始化安装 VR Glass 驱动」
+             （管理员权限、装虚拟显示 + IMU USB 驱动）→ 再点「启动投屏」。
+             命令行：--mode cast --cast-engine official 用官方投屏。
           6. 显示选项可选「自适应」/ 强制 3200x1600@90 / 1920x1080@60，并可把眼镜屏移到主屏右侧。
           7. 加载项随模式 + 启动器生命周期：进入模式启用对应驱动，退出启动器全部禁用。
           8. 3DoF 游戏中准星漂移时按「回正」复位（两只手各自独立回正）。
@@ -294,7 +305,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path $srcStage | Out-Null
           # 用 git ls-files 导出已跟踪源码，排除二进制/产物扩展名，保留目录结构
           Push-Location $repoRoot
-          $excludes = @('.exe','.dll','.zip','.7z','.001','.pdb','.obj','.o','.pyc','.png','.jpg','.jpeg')
+          # pcCastScreen 的驱动/纹理二进制（sys/cat/dds 等）不进源码包，程序包里才有
+          $excludes = @('.exe','.dll','.zip','.7z','.001','.pdb','.obj','.o','.pyc','.png','.jpg','.jpeg','.sys','.cat','.dds','.bmp')
           # 注意：不能用 -z（NUL 分隔），PowerShell 管道会保留 NUL 导致非法路径；按行读即可
           git -c core.quotePath=false ls-files | ForEach-Object {
             $rel = $_.TrimEnd("`r")
@@ -325,10 +337,10 @@ jobs:
 
             - **3DoF**：NOLO `huaweicv1pro` 头显 + CF20 内置蓝牙双手柄（`driver_cf20vive`，Zig 0.15.2 编译）
             - **6DoF**：逆向华为 PC VR 助手 v11 随包分发的官方 `huaweiVR` 驱动（SLAM 空间定位 + 原生左右手柄）
-            - **投屏**：集成 `fkun1754/HwVRGlassLite` 的 `HwVRDesktop` 桌面镜像源码，MinGW-w64 编译，直出眼镜屏不走 SteamVR
-            - **启动器**：`1/VrGlassLauncher.cs` + `VrGlassLauncher.ModePanels.cs` + `VrGlassLauncher.GameLibrary.cs` + `VrGlassOneClick.cs`，.NET Framework csc 编译为 32 位 exe
+            - **投屏**：两种引擎可在面板内切换——① 自研 `HwVRDesktop` 桌面镜像（MinGW-w64 编译）；② **官方 `PCCastScreen`**（从华为 PC VR 助手 v11 提取的华为原生投屏，含 VR Glass 虚拟显示 + IMU USB 驱动安装器，需先点「初始化安装 VR Glass 驱动」）
+            - **启动器**：`1/VrGlassLauncher.cs` + `VrGlassLauncher.ModePanels.cs` + `VrGlassLauncher.GameLibrary.cs` + `VrGlassLauncher.OfficialCast.cs` + `VrGlassOneClick.cs`，.NET Framework csc 编译为 32 位 exe
             - **游戏库**：3DoF / 6DoF 面板底部共用，选定自定义 SteamVR 路径后自动读取该 SteamVR `apps\` 下已有游戏；可把任意 VR 游戏 exe 注册为 `local.*.vrmanifest` 写入该 SteamVR 库，从头显侧启动（不启动游戏进程、不影响其他模式）
-            - **命令行**：`VrGlassOneClick.exe --mode 3dof|6dof|cast` 直接按模块启动，加载项随模式切换
+            - **命令行**：`VrGlassOneClick.exe --mode 3dof|6dof|cast` 直接按模块启动；投屏加 `--cast-engine official` 用官方 PCCastScreen
 
             下载 `VrGlassLite-*.zip`，按包内 `README-安装说明.txt` 覆盖到你的 VrGlassLite 目录即可。
             同 Release 附 `pchw-source-*.zip` 为当前源代码（排除二进制产物），方便二次开发。

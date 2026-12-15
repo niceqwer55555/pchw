@@ -31,6 +31,12 @@ internal sealed partial class MainForm
     CheckBox chkCastFollow;
     Button btnCastApply, btnCastDefaults, btnCastOpenIni;
     Label lblCastStatus;
+
+    // ---- 官方投屏（PCCastScreen.exe）相关控件 ----
+    RadioButton rbCastSelf, rbCastOfficial;   // 投屏引擎：自研 HwVRDesktop / 官方 PCCastScreen
+    Button btnCastInstallDriver;             // 初始化安装 VR Glass 驱动（虚拟显示驱动 + IMU USB 驱动）
+    Button btnCastOpenPcDir;                 // 打开官方投屏目录
+    Label lblCastDriverStatus;               // 驱动安装状态
     sealed class CastMonitorItem
     {
         internal readonly string Device;
@@ -141,6 +147,44 @@ internal sealed partial class MainForm
         lblCastKeys.ForeColor = Color.DimGray;
         lblCastKeys.SetBounds(22, y + 38, 820, 20);
         grpCastSettings.Controls.Add(lblCastKeys);
+
+        // ---------- 投屏引擎：自研 / 官方 ----------
+        int oy = 282;
+        var lblEngineTitle = new Label();
+        lblEngineTitle.Text = "投屏引擎（点「启动投屏」时按此处选择执行）";
+        lblEngineTitle.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
+        lblEngineTitle.SetBounds(22, oy, 400, 20);
+        grpCastSettings.Controls.Add(lblEngineTitle);
+        rbCastSelf = new RadioButton();
+        rbCastSelf.Text = "自研 HwVRDesktop（桌面镜像直出，无需驱动）";
+        rbCastSelf.Checked = true;
+        rbCastSelf.SetBounds(22, oy + 26, 400, 22);
+        grpCastSettings.Controls.Add(rbCastSelf);
+        rbCastOfficial = new RadioButton();
+        rbCastOfficial.Text = "官方 PCCastScreen（华为原生投屏，需先安装 VR Glass 驱动）";
+        rbCastOfficial.SetBounds(22, oy + 50, 560, 22);
+        grpCastSettings.Controls.Add(rbCastOfficial);
+
+        btnCastInstallDriver = new Button();
+        btnCastInstallDriver.Text = "初始化安装 VR Glass 驱动";
+        btnCastInstallDriver.SetBounds(22, oy + 80, 190, 30);
+        btnCastInstallDriver.Click += delegate { InstallOfficialCastDriver(); };
+        grpCastSettings.Controls.Add(btnCastInstallDriver);
+        btnCastOpenPcDir = new Button();
+        btnCastOpenPcDir.Text = "打开官方投屏目录";
+        btnCastOpenPcDir.SetBounds(222, oy + 80, 150, 30);
+        btnCastOpenPcDir.Click += delegate { OpenOfficialCastDir(); };
+        grpCastSettings.Controls.Add(btnCastOpenPcDir);
+        lblCastDriverStatus = new Label();
+        lblCastDriverStatus.Text = "";
+        lblCastDriverStatus.ForeColor = Color.DimGray;
+        lblCastDriverStatus.SetBounds(382, oy + 82, 460, 28);
+        grpCastSettings.Controls.Add(lblCastDriverStatus);
+        var lblCastOfficialHint = new Label();
+        lblCastOfficialHint.Text = "官方投屏需先用上方按钮安装虚拟显示 + IMU USB 驱动；驱动安装需管理员权限并会弹出系统确认。";
+        lblCastOfficialHint.ForeColor = Color.DimGray;
+        lblCastOfficialHint.SetBounds(22, oy + 116, 820, 20);
+        grpCastSettings.Controls.Add(lblCastOfficialHint);
 
         // ---------- 6DoF 模式专属设置面板 ----------
         grp6DofSettings = new GroupBox();
