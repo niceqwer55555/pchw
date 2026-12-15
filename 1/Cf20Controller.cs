@@ -71,17 +71,40 @@ internal sealed class Cf20Controller
         var known = Cf20Settings.ReadKnown();
         var hands = Cf20Settings.ReadHands();
         int connected = 0;
+        // 已占用的手别，避免两只未记忆手柄都落到 HAND_RIGHT 互相覆盖（只剩一只生效）。
+        bool rightUsed = false, leftUsed = false;
+        var assignChanged = false;
         foreach (var addr in known)
         {
-            int hand = hands.ContainsKey(addr) ? hands[addr] : Cf20Protocol.HAND_RIGHT;
+            int hand;
+            if (hands.ContainsKey(addr))
+            {
+                hand = hands[addr];
+                // 若记忆的手别已被前一只占用，自动改分到空闲手（容错：重复记忆同一手）。
+                bool used = hand == Cf20Protocol.HAND_RIGHT ? rightUsed : leftUsed;
+                if (used && dual)
+                {
+                    hand = hand == Cf20Protocol.HAND_RIGHT ? Cf20Protocol.HAND_LEFT : Cf20Protocol.HAND_RIGHT;
+                    hands[addr] = hand; assignChanged = true;
+                }
+            }
+            else
+            {
+                // 未记忆手别：右手空闲先给右手，否则给左手（保证两只手柄分到不同手）。
+                hand = !rightUsed ? Cf20Protocol.HAND_RIGHT : Cf20Protocol.HAND_LEFT;
+                hands[addr] = hand; assignChanged = true;
+            }
             if (!dual && hand != Cf20Protocol.HAND_RIGHT) continue;
             EnsureBle(hand);
             var dev = new BleDeviceInfo { Address = addr, BluetoothAddress = ParseAddress(addr), Name = "已配对 CF20", Recognized = true };
             _ble[hand].Connect(dev);
+            if (hand == Cf20Protocol.HAND_RIGHT) rightUsed = true; else leftUsed = true;
             connected++;
             if (!dual && connected >= 1) break;
             if (dual && connected >= 2) break;
         }
+        // 把自动补齐的手别映射写回，供下次直接使用。
+        if (assignChanged) Cf20Settings.SaveHands(hands);
         if (connected == 0)
             _log("没有已配对的手柄，请先点「扫描手柄」配对。");
         else

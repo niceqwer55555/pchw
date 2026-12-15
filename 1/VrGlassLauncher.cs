@@ -2796,6 +2796,20 @@ internal sealed partial class MainForm : Form
 
     static string Cf20DriverDir(string cf20Exe)
     {
+        // 优先：启动器自身目录下的 driver\cf20vive —— 发布包自带的新编译双柄驱动
+        // （含左右手注册）。旧方案平铺 dll 到包根、却从配置指向的旧版 CF20 包找驱动，
+        // 导致登记的始终是旧版单手柄 dll（只有右手），双手柄不生效。
+        try
+        {
+            string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
+            if (!string.IsNullOrEmpty(exeDir))
+            {
+                string local = Path.Combine(exeDir, @"driver\cf20vive");
+                if (Directory.Exists(local)) return local;
+            }
+        }
+        catch { }
+        // 回退：配置指向的旧版外部 CF20 包（兼容用户既有安装）
         if (string.IsNullOrEmpty(cf20Exe)) return null;
         try
         {

@@ -745,6 +745,12 @@ internal static class Program
 
     static string FindCf20DriverDir()
     {
+        // 优先：启动器自身目录下的 driver\cf20vive —— 发布包自带的新编译双柄驱动
+        // （含左右手注册）。旧方案平铺 dll 到包根、却从配置指向的旧版 CF20 包找驱动，
+        // 导致登记的始终是旧版单手柄 dll（只有右手），双手柄不生效。
+        string local = Path.Combine(ExeDir, @"driver\cf20vive");
+        if (Directory.Exists(local)) return local;
+        // 回退：配置指向的旧版外部 CF20 包（兼容用户既有安装）
         try
         {
             string cfg = Path.Combine(ExeDir, "VrGlassLauncher.config.json");
@@ -760,8 +766,7 @@ internal static class Program
             }
         }
         catch { }
-        string local = Path.Combine(ExeDir, @"driver\cf20vive");
-        return Directory.Exists(local) ? local : null;
+        return null;
     }
 
     // 只保留当前模式需要的外部驱动：ALVR / 6DoF 驱动会抢同一个 HMD 和共享内存，
