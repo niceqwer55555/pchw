@@ -1024,44 +1024,45 @@ static void RenderFrame(double dt) {
                 u0 += shift; u1 += shift;
             }
             // 指针合成：把指针纹理按它在桌面里的矩形交给着色器，跟着曲面一起弯。
-            // 位置 curU/curV 是相对显示器 rect（正立显示空间）归一化的；指针尺寸/热点
-            // 必须用同一 rect 的宽高做分母。旧代码用采集纹理 w/h（旋转屏上是 800x1280
-            // 竖的），与位置的横屏空间不一致 -> 指针变形、热点偏移、看起来方向不对。
+            // 【坐标空间统一】桌面画面经 captureRot 采样补偿后，正立显示在屏幕网格 uv 空间
+            // （左上 0,0，右下 1,1，v 向下）。curU/curV 来自 GetCursorPos 相对显示器逻辑
+            // rect 的归一化，正是这同一正立空间里的鼠标热点位置。因此热点就该落在 (curU,curV)，
+            // 根本不需要镜像 —— 旧默认 flip=1/1 把位置变成 (1-curU,1-curV) 造成中心对称偏移。
+            // pointer 尺寸/热点分母用同一 rect 宽高（dispW/dispH），不用采集纹理 w/h（竖屏是 800x1280）。
             float dispW = (float)(g_cap.rect.right - g_cap.rect.left);
             float dispH = (float)(g_cap.rect.bottom - g_cap.rect.top);
             if (dispW <= 0 || dispH <= 0) { dispW = (float)capW; dispH = (float)capH; }
             if (g_cap.curVisible && g_cap.curSrv && g_st.sbsMode == 0) {
-                float pw = (float)g_cap.curW / dispW;
-                float ph = (float)g_cap.curH / dispH;
-                // GetCursorPos 的 x/y 轴方向经旋转屏采样补偿后，与正立显示空间 uv 不一致，
-                // 光标位置和图标图案都可能镜像。四个开关全部可热重载、相互独立：
-                //   cursor_flip_u/v   -> 光标【位置】左右/上下镜像
-                //   cursor_icon_flip_u/v -> 光标【图标图案】左右/上下镜像
-                // 位置镜像翻转坐标与热点偏移；图标镜像在着色器采样 cuv 时处理。
-                float curU = g_cap.curU;
-                float curV = g_cap.curV;
-                float hotX = (float)g_cap.curHotX / dispW;
-                float hotY = (float)g_cap.curHotY / dispH;
-                float pu = g_st.cursorFlipU ? (1.0f - curU) : curU;
-                float pv = g_st.cursorFlipV ? (1.0f - curV) : curV;
-                // 位置镜像后，热点在矩形内的偏移方向也要跟着镜像，否则图标整体错位半个身位。
-                float hx = g_st.cursorFlipU ? -hotX : hotX;
-                float hy = g_st.cursorFlipV ? -hotY : hotY;
-                // 整体位置校准（uv 空间，x 右 / y 下）：光标方向已对，只剩与真实
-                // 屏幕位置的固定偏差时用 cursor_off_u/v 微调，热重载即时生效。
-                float cu0 = pu - hx + g_st.cursorOffU;
-                float cv0 = pv - hy + g_st.cursorOffV;
+                float pw = (float)g_cap.curW / dispW;   // 图标显示宽（uv）
+                float ph = (float)g_cap.curH / dispH;   // 图标显示高（uv）
+                // 热点相对图标矩形左上的偏移：用归一化比例 × 图标显示尺寸。
+                // 旧代码用 curHotX/dispW（原始像素直接除屏幕宽），图标放大到 64x64 后热点错位。
+                float hotU = g_cap.curHotU * pw;
+                float hotV = g_cap.curHotV * ph;
+
+                // 位置：默认不镜像（pu=curU）；cursor_flip_u/v 仅作极端环境的手动兜底开关。
+                // 若开启镜像，热点偏移要取图标内镜像后的位置（pw-hotU），图案也须配套 iconFlip。
+                float pu = g_st.cursorFlipU ? (1.0f - g_cap.curU) : g_cap.curU;
+                float pv = g_st.cursorFlipV ? (1.0f - g_cap.curV) : g_cap.curV;
+                float offU = g_st.cursorFlipU ? (pw - hotU) : hotU;
+                float offV = g_st.cursorFlipV ? (ph - hotV) : hotV;
+
+                // 固定偏差微调（uv 空间，x 右 / y 下），热重载即时生效；默认 0。
+                float cu0 = pu - offU + g_st.cursorOffU;
+                float cv0 = pv - offV + g_st.cursorOffV;
                 g_gfx.SetCursorTexture(g_cap.curSrv);
                 g_gfx.SetCursorIconFlip(g_st.cursorIconFlipU, g_st.cursorIconFlipV);
                 g_gfx.SetCursorRect(cu0, cv0, cu0 + pw, cv0 + ph);
-                // 诊断：每 2 秒打印一次光标实际坐标，便于对照真实屏幕位置校准零点
+                // 诊断：每 2 秒打印一次，热点=(pu,pv) 应等于真实鼠标 (curU,curV)
                 {
                     static ULONGLONG tCurLog = 0;
                     ULONGLONG nowC = GetTickCount64();
                     if (nowC - tCurLog > 2000) {
                         tCurLog = nowC;
-                        DmLog("诊断:指针 raw=(%.3f,%.3f) 镜像后热点=(%.3f,%.3f) 矩形左上=(%.3f,%.3f) 尺寸=(%.3f,%.3f) 屏幕rect宽高=(%.0f,%.0f) 纹理=(%ux%u)",
-                              curU, curV, pu, pv, cu0, cv0, pw, ph, dispW, dispH, g_cap.w, g_cap.h);
+                        DmLog("诊断:指针 鼠标(raw)=(%.3f,%.3f) 热点=(%.3f,%.3f) 矩形左上=(%.3f,%.3f) 尺寸=(%.3f,%.3f) 热点比例=(%.3f,%.3f) flip=(%d,%d) 屏幕rect=(%.0fx%.0f) 纹理=(%ux%u)",
+                              g_cap.curU, g_cap.curV, pu, pv, cu0, cv0, pw, ph,
+                              g_cap.curHotU, g_cap.curHotV, g_st.cursorFlipU, g_st.cursorFlipV,
+                              dispW, dispH, g_cap.w, g_cap.h);
                     }
                 }
             } else {

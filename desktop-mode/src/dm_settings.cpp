@@ -307,11 +307,13 @@ void DmSettingsDefault(DmSettings* s) {
     s->eyeDx[0] = s->eyeDx[1] = 0.0f;
     s->eyeDy[0] = s->eyeDy[1] = 0.0f;
     s->keepMouseOut = 0;
-    // 光标方向默认：位置与图标都做上下镜像（GetCursorPos 的 y 与正立 uv.y 反向）
+    // 光标：桌面画面经采集旋转补偿后正立显示在 uv 空间，GetCursorPos 的 curU/curV 也是
+    // 同一正立空间，热点直接落在 (curU,curV) 即对齐 —— 默认不做任何镜像。
+    // flip/iconFlip 仅作为极端环境的手动兜底开关（需同步开，否则图案与热点反向）。
     s->cursorFlipU = 0;
-    s->cursorFlipV = 1;
+    s->cursorFlipV = 0;
     s->cursorIconFlipU = 0;
-    s->cursorIconFlipV = 1;
+    s->cursorIconFlipV = 0;
     s->cursorOffU = 0.0f;
     s->cursorOffV = 0.0f;
 

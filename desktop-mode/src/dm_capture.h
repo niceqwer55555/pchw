@@ -49,9 +49,12 @@ struct DmCapture {
     // 光标
     ID3D11ShaderResourceView* curSrv = NULL;
     uint32_t curW = 0, curH = 0, curHotX = 0, curHotY = 0;
+    // 热点在图标内的归一化比例(0..1)。DrawIconEx 把原图等比放大到 S×S 只是用于采样，
+    // 显示时用「比例 × 图标显示尺寸」定位热点才不受原始图标像素尺寸/DPI 影响。
+    float curHotU = 0.5f, curHotV = 0.5f;
     HCURSOR curHandle = NULL;
     bool curVisible = false;
-    float curU = 0, curV = 0;      // 0..1 相对屏幕
+    float curU = 0, curV = 0;      // 0..1 相对屏幕(逻辑桌面 rect，正立)
     float curAspect = 1.0f;        // 宽/高
 
     bool Start(ID3D11Device* d, ID3D11DeviceContext* c, int monitorIndex,

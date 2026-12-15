@@ -375,12 +375,21 @@ void DmCapture::UpdateCursor(ID3D11Device* d) {
     ICONINFO ii;
     if (!GetIconInfo(ci.hCursor, &ii)) return;
     curHotX = ii.xHotspot; curHotY = ii.yHotspot;
-    // 记录图标原始尺寸（后面画成 64x64 只是为了采样，显示尺寸要按原始像素算）
+    // 记录图标原始尺寸，并算出热点在原图内的归一化比例。
+    // 注意：下面会把图标画成 64x64(S×S)仅供 GPU 采样，curW/curH 最终会被改成 S；
+    // 所以热点必须在这里用「原始像素 / 原始尺寸」换算成比例，之后乘图标显示尺寸才是正确的屏幕偏移。
     {
         BITMAP bm;
-        if (ii.hbmColor && GetObject(ii.hbmColor, sizeof(bm), &bm)) { curW = bm.bmWidth; curH = bm.bmHeight; }
-        else if (ii.hbmMask && GetObject(ii.hbmMask, sizeof(bm), &bm)) { curW = bm.bmWidth; curH = bm.bmHeight / 2; }
-        if (curW <= 0 || curH <= 0) { curW = 32; curH = 32; }
+        int origW = 0, origH = 0;
+        if (ii.hbmColor && GetObject(ii.hbmColor, sizeof(bm), &bm)) { origW = bm.bmWidth; origH = bm.bmHeight; }
+        else if (ii.hbmMask && GetObject(ii.hbmMask, sizeof(bm), &bm)) { origW = bm.bmWidth; origH = bm.bmHeight / 2; }
+        if (origW <= 0 || origH <= 0) { origW = 32; origH = 32; }
+        curW = (uint32_t)origW; curH = (uint32_t)origH;
+        curHotU = (float)ii.xHotspot / (float)origW;
+        curHotV = (float)ii.yHotspot / (float)origH;
+        // 热点坐标偶尔会等于/超出尺寸（异形光标），夹到 [0,1] 防止画反方向
+        if (curHotU < 0.0f) curHotU = 0.0f; else if (curHotU > 1.0f) curHotU = 1.0f;
+        if (curHotV < 0.0f) curHotV = 0.0f; else if (curHotV > 1.0f) curHotV = 1.0f;
     }
     if (ii.hbmMask) DeleteObject(ii.hbmMask);
     if (ii.hbmColor) DeleteObject(ii.hbmColor);
