@@ -154,12 +154,20 @@ jobs:
           )
 
           # 主启动器（WinForms GUI，32 位），含内置 CF20 蓝牙配对 + 三模式专属设置面板
-          & $csc /nologo /target:winexe /platform:x86 /optimize+ /define:CF20_WINRT /out:$outMain @refs $srcMain $srcPanels $srcGameLib $srcOfficialCast @cf20Sources
-          if ($LASTEXITCODE -ne 0) { throw "VrGlassLauncher 编译失败 (exit $LASTEXITCODE)" }
+          $guiOut = & $csc /nologo /target:winexe /platform:x86 /optimize+ /define:CF20_WINRT /out:$outMain @refs $srcMain $srcPanels $srcGameLib $srcOfficialCast @cf20Sources 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) {
+            $msg = ($guiOut -replace "`r?`n", " | ")
+            Write-Host "::error::VrGlassLauncher 编译失败 (exit $LASTEXITCODE): $msg"
+            throw "VrGlassLauncher 编译失败 (exit $LASTEXITCODE)"
+          }
 
           # 命令行一键启动器（控制台，32 位）——保持原样，不含 CF20 蓝牙
-          & $csc /nologo /target:exe /platform:x86 /optimize+ /out:$outOne @refs $srcOne
-          if ($LASTEXITCODE -ne 0) { throw "VrGlassOneClick 编译失败 (exit $LASTEXITCODE)" }
+          $cliOut = & $csc /nologo /target:exe /platform:x86 /optimize+ /out:$outOne @refs $srcOne 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) {
+            $msg = ($cliOut -replace "`r?`n", " | ")
+            Write-Host "::error::VrGlassOneClick 编译失败 (exit $LASTEXITCODE): $msg"
+            throw "VrGlassOneClick 编译失败 (exit $LASTEXITCODE)"
+          }
 
           Get-Item $outMain, $outOne | Select-Object Name, Length
 
