@@ -287,7 +287,7 @@ internal sealed partial class MainForm : Form
     Label _lblModeDesc;
     static string _cf20Exe = "";
     CheckBox chkStartCf20, chkCf20Dual, chkStartSteamVr, chkAutoAddons, chkSetDisplay, chkMove;
-    Button btnConnect, btnCheck, btnRefresh, btnBrowseVr, btnCf20Now;
+    Button btnConnect, btnCheck, btnExitMode, btnRefresh, btnBrowseVr, btnCf20Now;
     // 内置 CF20 配对面板（纯 C# 蓝牙，已脱离 Python 工具）
     ComboBox cboCf20Devices, cboCf20Hand, cboCf20Mode;
     Button btnCf20Scan, btnCf20Connect, btnCf20Recenter;
@@ -305,6 +305,7 @@ internal sealed partial class MainForm : Form
     string _glassDevice;
     string _glassName;
     bool _busy;
+    volatile bool _exiting;   // 退出模式进行中：防止重复点击，且不受 _busy（投屏驻留）影响
     // 模式切换清理：记录上一次应用的模式，避免 LoadConfig 初始化时误清理进程
     int _lastAppliedMode = -1;
     bool _formReady;
@@ -576,9 +577,17 @@ internal sealed partial class MainForm : Form
         btnCheck.Click += delegate { RunCheck(); };
         Controls.Add(btnCheck);
 
+        // 退出当前模式（三模式通用）：结束该模式拉起的所有进程/服务、禁用加载项、
+        // 释放共享内存，但不关闭启动器窗口，方便反复连接/切换。
+        btnExitMode = new Button();
+        btnExitMode.Text = "退出模式";
+        btnExitMode.SetBounds(452, 1028, 130, 48);
+        btnExitMode.Click += delegate { ExitCurrentMode(); };
+        Controls.Add(btnExitMode);
+
         lblStatus = new Label();
         lblStatus.Text = "就绪";
-        lblStatus.SetBounds(460, 1044, 408, 22);
+        lblStatus.SetBounds(592, 1044, 276, 22);
         Controls.Add(lblStatus);
 
         // --- 日志 ---
@@ -846,6 +855,42 @@ internal sealed partial class MainForm : Form
             }
             catch (Exception e) { Log("    清理异常: " + e.Message); }
             finally { SetBusy(false); }
+        });
+        t.IsBackground = true;
+        t.Start();
+    }
+
+    // 退出当前模式（3DoF / 6DoF / 投屏三模式通用）：
+    // 与关闭窗口时的收尾对称——停内置 CF20、结束本模式拉起的全部进程与服务、
+    // 禁用加载项、释放伪造共享内存、清崩溃标记；但不关闭启动器，也不改变模式选择，
+    // 方便用户看完画面后直接退出、再重新连接或切换到别的模式。
+    void ExitCurrentMode()
+    {
+        if (_exiting) { Log("    正在退出中，请稍候…"); return; }
+        int mode = CurrentMode();
+        string modeName = ModeName(mode);
+        _exiting = true;
+        Log("=== 退出【" + modeName + "】模式 ===");
+        SetStatus("正在退出【" + modeName + "】…");
+        var t = new Thread(delegate()
+        {
+            try
+            {
+                // 先停内置 CF20（断开手柄、释放 UDP/Xbox），再结束外部 exe
+                try { if (_cf20 != null) _cf20.Stop(); } catch { }
+                bool autoAddons = ReadConfig().AutoManageAddons;
+                int killed = StopRelatedServices();
+                ReleaseNoloSharedMemory();
+                ClearCrashTimestamp(Log);
+                // SteamVR 已停，禁用加载项不会被退出写回覆盖
+                if (autoAddons) SetAddonsEnabled(false, Log);
+                SetStatus("已退出【" + modeName + "】模式");
+                Log(killed == 0
+                    ? "    【" + modeName + "】已退出（无残留进程）；加载项已禁用，可重新连接。"
+                    : "    【" + modeName + "】已退出：结束 " + killed + " 个进程；加载项已禁用，可重新连接。");
+            }
+            catch (Exception e) { Log("    退出模式异常: " + e.Message); SetStatus("退出模式出错"); }
+            finally { _exiting = false; SetBusy(false); }
         });
         t.IsBackground = true;
         t.Start();
@@ -2359,6 +2404,8 @@ internal sealed partial class MainForm : Form
         _busy = busy;
         btnConnect.Enabled = !busy && _glassDevice != null;
         btnCheck.Enabled = !busy;
+        // btnExitMode 始终可用：投屏模式下连接线程会驻留(_busy=true)直到投屏进程退出，
+        // 若随 _busy 禁用就永远无法点"退出"来结束投屏；重入由 _exiting 单独守卫。
         btnRefresh.Enabled = !busy;
         btnCf20Now.Enabled = !busy;
         Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
