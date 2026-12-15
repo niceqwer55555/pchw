@@ -104,6 +104,23 @@ internal sealed partial class MainForm : Form
     //   2 = 投屏：HwVRDesktop 桌面镜像直出眼镜屏，不启动 SteamVR、禁用全部驱动
     const int MODE_3DOF = 0, MODE_6DOF = 1, MODE_CAST = 2;
 
+    // ==== CF20 驱动加载检测：查询 UDP 端口监听者 PID（判断 cf20vive 是否被 SteamVR 加载）====
+    // 移植自上游 AntennaBaobao/CF20-Controller 的 steamvr.py::_listener_pid。
+    // 驱动加载成功后会 bind 127.0.0.1:47620；若该端口的监听者正是 vrserver，则驱动已生效。
+    [StructLayout(LayoutKind.Sequential)]
+    struct MIB_UDPROW_OWNER_PID
+    {
+        public uint dwLocalAddr;   // 网络字节序
+        public uint dwLocalPort;   // 网络字节序（低 16 位为端口）
+        public uint dwOwningPid;
+    }
+    const int UDP_TABLE_OWNER_PID = 1;
+    const int AF_INET = 2;
+    const int VIVE_PORT = 47620;
+    [DllImport("iphlpapi.dll")]
+    static extern uint GetExtendedUdpTable(IntPtr pUdpTable, ref uint pdwSize,
+        bool bOrder, uint ulAf, uint TableClass, uint Reserved);
+
     // 华为官方 6DoF 驱动目录（随包分发 driver\huaweiVR，含头显 + 原生左右手柄的 SLAM 驱动）
     static string HuaweiVrDriverDir
     {
@@ -1514,6 +1531,9 @@ internal sealed partial class MainForm : Form
                 long logStart = NewestVrServerLogLength(vr);
                 string launched = StartSteamVr(vr, log);
                 if (launched.Length > 0) err += VerifySteamVr(vr, logStart, log);
+                // 3DoF + CF20：确认 cf20vive 真正被 SteamVR 加载（补登记 / 重启加载），
+                // 否则手柄在 SteamVR 里看不到。移植自上游 driver_watch 自愈机制。
+                if (!is6 && doCf) EnsureCf20DriverLive(reg, cf, vr, log);
             }
             else log("    已跳过 SteamVR 启动");
         }
@@ -2363,6 +2383,73 @@ internal sealed partial class MainForm : Form
         return "";
     }
 
+    // ==== CF20 驱动加载自愈（移植上游 AntennaBaobao/CF20-Controller v0.1.1）====
+    // 上游专门修「模拟 Vive 手柄消失」：NOLO_HOME / 其它程序会重写 SteamVR 外部驱动列表，
+    // 把 cf20vive 挤掉；或 SteamVR 已运行时才登记驱动 → vrserver 不会重新枚举 → 手柄看不到。
+    // 闭环：①登记丢失就补回 ②等 SteamVR 加载（查 47620 监听者==vrserver）
+    //      ③登记在但未加载→修复并重启 SteamVR ④再验证。只动 cf20vive 自身，不动其它驱动。
+    static void EnsureCf20DriverLive(string reg, string cf, string vr, Action<string> log)
+    {
+        string cfDir = Cf20DriverDir(cf);
+        if (cfDir == null || !Directory.Exists(cfDir))
+        {
+            log("    [CF20自愈] 未找到包内 driver\\cf20vive，跳过加载校验");
+            return;
+        }
+
+        // ① 登记检查：NOLO_HOME 启动后可能把 cf20vive 从 external_drivers 挤掉，补回。
+        if (reg != null && !IsDriverRegistered(cfDir))
+        {
+            log("    [CF20自愈] cf20vive 登记丢失，正在补回…");
+            RegisterDriver(reg, cfDir, false, log);
+        }
+
+        // ② 等 SteamVR 加载驱动：轮询 47620 监听者是否变成 vrserver（最多 ~6 秒）。
+        string detail;
+        if (Cf20DriverLive(out detail)) { log("    [CF20自愈] " + detail); return; }
+        for (int i = 0; i < 6; i++)
+        {
+            Thread.Sleep(1000);
+            if (Cf20DriverLive(out detail)) { log("    [CF20自愈] " + detail); return; }
+        }
+
+        // ③ 登记在却没加载：多半是 SteamVR 启动早于登记、错过了枚举时机，或落在安全模式黑名单。
+        log("    [CF20自愈] " + detail + "，尝试修复：复查登记 + 清安全模式 + 重启 SteamVR");
+        if (reg != null && !IsDriverRegistered(cfDir)) RegisterDriver(reg, cfDir, false, log);
+        CleanSafeModeBlocks(log);
+        RestartSteamVrForCf20(vr, log);
+
+        // ④ 重启后再验证（最多 ~20 秒）。
+        for (int i = 0; i < 20; i++)
+        {
+            Thread.Sleep(1000);
+            if (Cf20DriverLive(out detail)) { log("    [CF20自愈] 重启后 " + detail); return; }
+        }
+        log("    [CF20自愈] 重启后仍未检测到驱动加载。请确认 CF20 面板已选「模拟 Vive」并连上手柄；"
+            + "若 SteamVR 已开，点 CF20 面板的「修复并重启 SteamVR」。");
+    }
+
+    // 重启 SteamVR 让 vrserver 重新枚举 external_drivers（上游 launch_steamvr(restart=True) 等价）。
+    // 先优雅结束 vrserver/vrmonitor，再重新拉起；不解除安全模式、不改其它驱动。
+    static void RestartSteamVrForCf20(string vr, Action<string> log)
+    {
+        try
+        {
+            foreach (string name in new string[] { "vrmonitor", "vrserver", "vrstartup" })
+            {
+                foreach (Process p in Process.GetProcessesByName(name))
+                {
+                    try { p.Kill(); } catch { }
+                    p.Dispose();
+                }
+            }
+            Thread.Sleep(2000);
+        }
+        catch (Exception e) { log("    [CF20自愈] 结束 SteamVR 进程异常: " + e.Message); }
+        string launched = StartSteamVr(vr, log);
+        if (launched.Length == 0) log("    [CF20自愈] 未能重新拉起 SteamVR，请手动启动");
+    }
+
     // 进程起来 ≠ SteamVR 生效：huaweiVR 可能在毫秒级报 HmdNotFound(108) 后退出。
     // 读 vrserver.txt 尾部做结果校验；日志路径取自 openvrpaths.vrpath，不写死 LocalAppData。
     static long NewestVrServerLogLength(string vr)
@@ -2748,6 +2835,71 @@ internal sealed partial class MainForm : Form
         }
         catch { }
         return false;
+    }
+
+    // 返回当前 vrserver 的 PID（跳过 0 线程空壳）；没有返回 0。
+    static int VrServerPid()
+    {
+        try
+        {
+            foreach (Process p in Process.GetProcessesByName("vrserver"))
+            {
+                bool alive = false;
+                try { alive = p.Threads.Count > 0; } catch { }
+                int pid = p.Id;
+                p.Dispose();
+                if (alive) return pid;
+            }
+        }
+        catch { }
+        return 0;
+    }
+
+    // 查询监听 127.0.0.1:47620 的进程 PID；没有监听者返回 0。
+    // 用 iphlpapi!GetExtendedUdpTable（UDP_TABLE_OWNER_PID），只读不 bind，不会占用驱动端口。
+    static int UdpListenerPid(int port)
+    {
+        try
+        {
+            uint size = 0;
+            GetExtendedUdpTable(IntPtr.Zero, ref size, false, AF_INET, UDP_TABLE_OWNER_PID, 0);
+            if (size == 0) return 0;
+            IntPtr buf = Marshal.AllocHGlobal((int)size);
+            try
+            {
+                uint ret = GetExtendedUdpTable(buf, ref size, false, AF_INET, UDP_TABLE_OWNER_PID, 0);
+                if (ret != 0) return 0;
+                uint count = (uint)Marshal.ReadInt32(buf, 0);
+                int rowSize = Marshal.SizeOf(typeof(MIB_UDPROW_OWNER_PID));
+                // 端口在网络字节序：把本机端口转成网络序的 16 位值再比对。
+                ushort want = (ushort)System.Net.IPAddress.HostToNetworkOrder((short)port);
+                for (uint i = 0; i < count; i++)
+                {
+                    IntPtr row = new IntPtr(buf.ToInt64() + 4 + i * rowSize);
+                    uint addr = (uint)Marshal.ReadInt32(row, 0);
+                    ushort p = (ushort)Marshal.ReadInt32(row, 4);
+                    uint pid = (uint)Marshal.ReadInt32(row, 8);
+                    // 127.0.0.1 的 DWORD 网络序为 0x0100007F（小端读到）；0 = 0.0.0.0 也接受。
+                    if (p == want && (addr == 0 || addr == 0x0100007F)) return (int)pid;
+                }
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+        }
+        catch { }
+        return 0;
+    }
+
+    // CF20 (cf20vive) 驱动是否已被 SteamVR 真正加载：端口监听者 == vrserver。
+    // 返回 true 表示已加载；detail 给出可读状态，供日志输出（对齐上游三态：已登记/已加载/姿态有效）。
+    static bool Cf20DriverLive(out string detail)
+    {
+        int server = VrServerPid();
+        int listener = UdpListenerPid(VIVE_PORT);
+        if (server == 0) { detail = "SteamVR 服务未运行"; return false; }
+        if (listener == 0) { detail = "vrserver 在跑但 47620 无监听（cf20vive 未被加载）"; return false; }
+        if (listener != server) { detail = "47620 被其它进程占用(PID " + listener + ")，非 vrserver"; return false; }
+        detail = "cf20vive 已加载（vrserver PID " + server + " 正在监听 47620）";
+        return true;
     }
 
     // 按名结束单个进程（投屏引擎互斥用）：多轮重试 + WMI 兜底，返回实际结束的数量。
