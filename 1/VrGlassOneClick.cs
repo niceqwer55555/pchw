@@ -563,7 +563,7 @@ internal static class Program
         var modes = new List<DEVMODE>();
         foreach (var m in all)
             if (m.dmPelsWidth == TargetWidth && m.dmPelsHeight == TargetHeight) modes.Add(m);
-        DEVMODE best = null;
+        DEVMODE best = new DEVMODE();
         if (modes.Count > 0)
         {
             best = modes[0];
