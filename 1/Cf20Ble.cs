@@ -29,9 +29,62 @@ internal sealed class Cf20Ble
     GattCharacteristic _notify;
     bool _connected;
 
+    // ==== 断线自动重连（对齐上游 v0.1.2）====
+    // 手柄休眠/被系统断开后，连接对象可能“假活”（WinRT 不一定触发 ConnectionStatusChanged），
+    // 所以既看断开事件、也看最后数据时间；超时后用记住的地址直连重连。
+    // 图标能显示是 UDP keepalive 在撑，姿态靠这里的 BLE 数据，断了场景就没手柄模型。
+    BleDeviceInfo _lastDev;          // 最近一次成功连接的设备（含真实蓝牙地址）
+    DateTime _lastData = DateTime.MinValue;
+    Timer _watchdog;
+    int _reconnecting;               // 0=空闲 1=正在重连（Interlocked 防重入）
+    volatile bool _manualDisconnect; // 用户主动断开后不再自动重连
+
     internal Cf20Ble(int hand, DevicesHandler onDevices, LinkHandler onLink, PacketHandler onPacket)
     {
         _hand = hand; _onDevices = onDevices; _onLink = onLink; _onPacket = onPacket;
+    }
+
+    // 上游 v0.1.2：12 秒无数据视为休眠/掉线；每 3 秒巡检一次。
+    const int DATA_TIMEOUT_MS = 12000;
+    const int WATCHDOG_PERIOD_MS = 3000;
+
+    void StartWatchdog()
+    {
+        if (_watchdog == null)
+            _watchdog = new Timer(delegate { WatchdogTick(); }, null, WATCHDOG_PERIOD_MS, WATCHDOG_PERIOD_MS);
+    }
+
+    void StopWatchdog()
+    {
+        try { if (_watchdog != null) { _watchdog.Dispose(); _watchdog = null; } } catch { }
+    }
+
+    void WatchdogTick()
+    {
+        if (_manualDisconnect || _lastDev == null) return;
+        bool noData = _lastData == DateTime.MinValue ||
+                      (DateTime.UtcNow - _lastData).TotalMilliseconds > DATA_TIMEOUT_MS;
+        if (_connected && !noData) return;
+        // 断开或数据过期：尝试重连（历史地址直连，不依赖广播）
+        if (Interlocked.Exchange(ref _reconnecting, 1) != 0) return;
+        ReconnectAsync(); // async void：内部自行 await，不用 .Wait() 避免线程池同步等待风险
+    }
+
+    // async void 由看门狗触发；_reconnecting 在结束时释放。
+    async void ReconnectAsync()
+    {
+        try
+        {
+            if (_manualDisconnect || _lastDev == null) return;
+            if (_connected && (DateTime.UtcNow - _lastData).TotalMilliseconds <= DATA_TIMEOUT_MS) return;
+            _onLink("connecting", "手柄断开/休眠，正在自动重连…");
+            BleDeviceInfo dev = _lastDev; // 抓取快照，避免 await 期间被 UI 改动
+            bool ok = await ConnectAsync(dev);
+            // 成功才刷新时间窗；失败保持旧值，让看门狗下个周期继续重试。
+            if (ok) _lastData = DateTime.UtcNow;
+        }
+        catch { }
+        finally { Interlocked.Exchange(ref _reconnecting, 0); }
     }
 
     // BluetoothLEDevice.BluetoothAddress 是 48 位地址按小端存放（高位补 0）。
@@ -133,7 +186,7 @@ internal sealed class Cf20Ble
         _onLink("connecting", "正在连接 CF20 并订阅输入数据…");
         try
         {
-            Disconnect();
+            Disconnect(false); // 内部清理旧连接；不清除重连所需的设备信息
             if (dev == null) throw new Exception("设备信息为空。");
             BluetoothLEDevice device = null;
             if (dev.BluetoothAddress != 0)
@@ -170,10 +223,18 @@ internal sealed class Cf20Ble
                     if (_device != null && _device.ConnectionStatus == BluetoothConnectionStatus.Disconnected)
                     {
                         _connected = false;
-                        _onLink("idle", "手柄已断开");
+                        // 不再只是报错就结束：告诉用户状态，看门狗会在 ~3s 内用记住的地址自动重连。
+                        if (!_manualDisconnect && _lastDev != null)
+                            _onLink("idle", "手柄已断开，正在准备自动重连…");
+                        else
+                            _onLink("idle", "手柄已断开");
                     }
                 });
             _connected = true;
+            _manualDisconnect = false;
+            _lastDev = dev;              // 记住这只手连的设备，供断线自动重连
+            _lastData = DateTime.UtcNow; // 连接成功先给一个时间窗，避免握手期被判超时
+            StartWatchdog();
             Cf20Settings.Remember(dev.Address);
             if (!string.IsNullOrEmpty(dev.Name) && dev.Name != "未命名 BLE 设备" && dev.Name != "已配对 CF20")
                 Cf20Settings.SaveName(dev.Address, dev.Name);
@@ -262,6 +323,7 @@ internal sealed class Cf20Ble
     {
         try
         {
+            _lastData = DateTime.UtcNow; // 收到手柄数据即刷新，证明连接真的活着
             var reader = DataReader.FromBuffer(args.CharacteristicValue);
             byte[] data = new byte[reader.UnconsumedBufferLength];
             reader.ReadBytes(data);
@@ -270,8 +332,10 @@ internal sealed class Cf20Ble
         catch { }
     }
 
-    internal void Disconnect()
+    // manual=true：用户主动断开，停止自动重连；manual=false：内部切换连接，保留重连信息。
+    internal void Disconnect(bool manual = true)
     {
+        if (manual) { _manualDisconnect = true; _lastDev = null; StopWatchdog(); }
         try { if (_notify != null) { _notify.ValueChanged -= OnValueChanged; _notify = null; } } catch { }
         try { if (_device != null) { _device.Dispose(); _device = null; } } catch { }
         _connected = false;
