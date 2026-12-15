@@ -222,12 +222,14 @@ internal static class Program
     {
         get
         {
-            // 打包版与启动器同目录；源码版在 desktop-mode\ 子目录。
+            // 打包版与启动器同目录；源码版在 desktop-mode 子目录。
+            // 用 Path.Combine 逐段拼接，按平台自动选分隔符，避免硬编码反斜杠在 mono/Linux 下失效。
+            string cwd = Environment.CurrentDirectory;
             string[] cands = {
                 Path.Combine(ExeDir, "HwVRDesktop.exe"),
-                Path.Combine(ExeDir, @"desktop-mode\HwVRDesktop.exe"),
-                Path.Combine(Environment.CurrentDirectory, "HwVRDesktop.exe"),
-                Path.Combine(Environment.CurrentDirectory, @"desktop-mode\HwVRDesktop.exe")
+                Path.Combine(ExeDir, "desktop-mode", "HwVRDesktop.exe"),
+                Path.Combine(cwd, "HwVRDesktop.exe"),
+                Path.Combine(cwd, "desktop-mode", "HwVRDesktop.exe")
             };
             foreach (string p in cands) if (File.Exists(p)) return p;
             return null;

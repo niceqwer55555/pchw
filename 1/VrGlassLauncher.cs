@@ -216,11 +216,14 @@ internal sealed partial class MainForm : Form
         {
             string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
             if (string.IsNullOrEmpty(exeDir)) return "";
+            string cwd = Environment.CurrentDirectory;
+            // 用 Path.Combine 逐段拼接，让框架按当前平台选分隔符（Windows 为 \、mono/Linux 为 /），
+            // 避免硬编码 @"desktop-mode\..." 在非 Windows 下被当成一个带反斜杠的文件名而找不到。
             string[] cands = {
                 Path.Combine(exeDir, "HwVRDesktop.exe"),
-                Path.Combine(exeDir, @"desktop-mode\HwVRDesktop.exe"),
-                Path.Combine(Environment.CurrentDirectory, "HwVRDesktop.exe"),
-                Path.Combine(Environment.CurrentDirectory, @"desktop-mode\HwVRDesktop.exe")
+                Path.Combine(exeDir, "desktop-mode", "HwVRDesktop.exe"),
+                Path.Combine(cwd, "HwVRDesktop.exe"),
+                Path.Combine(cwd, "desktop-mode", "HwVRDesktop.exe")
             };
             foreach (string p in cands) if (File.Exists(p)) return p;
             return "";
@@ -677,28 +680,43 @@ internal sealed partial class MainForm : Form
         float fit = Math.Min((float)(work.Width - 24) / (DesignClientWidth * sx),
                              (float)(work.Height - 24) / (DesignClientHeight * sy));
         if (fit > 1f) fit = 1f;          // 大屏不强行放大
-        const float MinFit = 0.62f;      // 再小字就难读了，改用滚动条
+        // 低分辨率下不再把整窗压得过小（字会难读），而是保留可读比例，
+        // 让超出的高度交给垂直滚动条：拖动滑块 / 滚轮即可看到底部功能。
+        const float MinFit = 0.78f;
         if (fit < MinFit) fit = MinFit;
 
         float kx = fit * sx, ky = fit * sy;
         Font = ScaleFont(Font, fit);
         ScaleControlTree(Controls, kx, ky, fit);
 
-        int cw = Math.Max(320, (int)Math.Ceiling(DesignClientWidth * kx));
-        int ch = Math.Max(240, (int)Math.Ceiling(DesignClientHeight * ky));
-        if (cw > work.Width - 8 || ch > work.Height - 8)
+        int contentW = Math.Max(320, (int)Math.Ceiling(DesignClientWidth * kx));
+        int contentH = Math.Max(240, (int)Math.Ceiling(DesignClientHeight * ky));
+        int availW = Math.Max(320, work.Width - 8);
+        int availH = Math.Max(240, work.Height - 8);
+
+        // 低分辨率下内容通常只超高不超宽：保留完整内容尺寸作为滚动范围，视口限制在可用区内。
+        // 关键：垂直滚动条会占用视口宽度，这里预先把它的宽度加回视口，避免因此误出现水平滚动条。
+        // 这样用户看到的就只有一条干净的垂直滑动块，拖动/滚轮即可看到最底部的游戏库等功能。
+        bool overW = contentW > availW;
+        bool overH = contentH > availH;
+        int viewW = contentW, viewH = contentH;
+        if (overW || overH)
         {
             AutoScroll = true;
-            AutoScrollMinSize = new Size(cw, ch);
-            cw = Math.Min(cw, work.Width - 8);
-            ch = Math.Min(ch, work.Height - 8);
+            AutoScrollMinSize = new Size(contentW, contentH);
+            if (overH && !overW)
+                viewW = Math.Min(contentW + SystemInformation.VerticalScrollBarWidth + 2, availW);
+            else if (overW)
+                viewW = availW;
+            if (overH) viewH = availH;
+            else if (overW) viewH = Math.Min(contentH + SystemInformation.HorizontalScrollBarHeight + 2, availH);
         }
-        ClientSize = new Size(cw, ch);
+        ClientSize = new Size(viewW, viewH);
 
         // 窗口边框/标题栏尺寸在 ClientSize 赋值后已确定，用它设置合理的最小尺寸。
         int frameW = Width - ClientSize.Width;
         int frameH = Height - ClientSize.Height;
-        MinimumSize = new Size(Math.Min(cw + frameW, work.Width), Math.Min(ch + frameH, work.Height));
+        MinimumSize = new Size(Math.Min(viewW + frameW, work.Width), Math.Min(viewH + frameH, work.Height));
         StartPosition = FormStartPosition.Manual;
         Left = Math.Max(work.Left, work.Left + (work.Width - Width) / 2);
         Top = Math.Max(work.Top, work.Top + (work.Height - Height) / 2);
