@@ -1024,10 +1024,12 @@ static void RenderFrame(double dt) {
                 u0 += shift; u1 += shift;
             }
             // 指针合成：把指针纹理按它在桌面里的矩形交给着色器，跟着曲面一起弯。
-            // 【坐标空间统一】桌面画面经 captureRot 采样补偿后，正立显示在屏幕网格 uv 空间
-            // （左上 0,0，右下 1,1，v 向下）。curU/curV 来自 GetCursorPos 相对显示器逻辑
-            // rect 的归一化，正是这同一正立空间里的鼠标热点位置。因此热点就该落在 (curU,curV)，
-            // 根本不需要镜像 —— 旧默认 flip=1/1 把位置变成 (1-curU,1-curV) 造成中心对称偏移。
+            // 【180° 旋转补偿】桌面纹理按 needRot=(rotation+180)%360 旋转采样后显示，
+            // 但着色器里光标矩形 gCur 用的是【未旋转】的 uv 判断，两者恒定差 180°。
+            // curU/curV 来自 GetCursorPos 相对显示器逻辑 rect 的归一化（逻辑桌面坐标），
+            // 必须旋转成 (1-curU,1-curV) 才与实际画面里的桌面内容重合（否则光标差 180°）。
+            // 故默认 cursor_flip_u/v=1（位置旋转 180°），且 iconFlip_u/v=1 让图案同步旋转
+            // 保持指针正立；二者必须配套，只开一个图案会与热点反向。
             // pointer 尺寸/热点分母用同一 rect 宽高（dispW/dispH），不用采集纹理 w/h（竖屏是 800x1280）。
             float dispW = (float)(g_cap.rect.right - g_cap.rect.left);
             float dispH = (float)(g_cap.rect.bottom - g_cap.rect.top);
@@ -1040,8 +1042,8 @@ static void RenderFrame(double dt) {
                 float hotU = g_cap.curHotU * pw;
                 float hotV = g_cap.curHotV * ph;
 
-                // 位置：默认不镜像（pu=curU）；cursor_flip_u/v 仅作极端环境的手动兜底开关。
-                // 若开启镜像，热点偏移要取图标内镜像后的位置（pw-hotU），图案也须配套 iconFlip。
+                // 位置默认做 180° 旋转（pu=1-curU）：桌面画面相对逻辑桌面转了 180°，光标须同步。
+                // 开启镜像时热点偏移取图标内镜像后的位置（pw-hotU），图案须配套 iconFlip 保持正立。
                 float pu = g_st.cursorFlipU ? (1.0f - g_cap.curU) : g_cap.curU;
                 float pv = g_st.cursorFlipV ? (1.0f - g_cap.curV) : g_cap.curV;
                 float offU = g_st.cursorFlipU ? (pw - hotU) : hotU;
@@ -1053,7 +1055,8 @@ static void RenderFrame(double dt) {
                 g_gfx.SetCursorTexture(g_cap.curSrv);
                 g_gfx.SetCursorIconFlip(g_st.cursorIconFlipU, g_st.cursorIconFlipV);
                 g_gfx.SetCursorRect(cu0, cv0, cu0 + pw, cv0 + ph);
-                // 诊断：每 2 秒打印一次，热点=(pu,pv) 应等于真实鼠标 (curU,curV)
+                // 诊断：每 2 秒打印一次，默认 180° 补偿下 热点=(pu,pv) 应等于 (1-curU,1-curV)，
+                // 即画面里的光标与实际桌面内容对齐（看到的光标落在真实鼠标对应的画面位置）。
                 {
                     static ULONGLONG tCurLog = 0;
                     ULONGLONG nowC = GetTickCount64();

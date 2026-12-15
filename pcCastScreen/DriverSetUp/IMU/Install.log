@@ -1,0 +1,578 @@
+12/15/2607:23:35  devsetup64:  ----------------------------------------------------------
+
+12/15/2607:23:35  devsetup64: |                     Driver install                       |
+
+12/15/2607:23:35  devsetup64:  ----------------------------------------------------------
+
+12/15/2607:23:35  devsetup64: Info  : Driver Install Begin...
+
+12/15/2607:23:35  devsetup64: Equal to win8
+
+12/15/2607:23:35  devsetup64: Identifier: 
+
+12/15/2607:23:35  devsetup64: Find substring 64, So this is a 64bit OS
+
+12/15/2607:23:35  devsetup64: Info  : OS Version: Win8 64
+
+12/15/2607:23:35  devsetup64: Succeed : Check system info finish. 
+
+12/15/2607:23:35  devsetup64: GetDriverInfo get D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\install.xml ok
+
+12/15/2607:23:35  devsetup64: GetInformationFromConfigFile xml path:D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\install.xml
+
+12/15/2607:23:35  devsetup64: Identifier: 
+
+12/15/2607:23:35  devsetup64: Find substring 64, So this is a 64bit OS
+
+12/15/2607:23:35  devsetup64: Info: Driver path:D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64
+
+12/15/2607:23:35  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\hw_usbdev.sys]
+
+12/15/2607:23:35  devsetup64: Info : Remove file fail, info: 2
+
+12/15/2607:23:35  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\hw_quusbmdm.sys]
+
+12/15/2607:23:35  devsetup64: Info : Remove file fail, info: 2
+
+12/15/2607:23:35  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\hw_quusbnet.sys]
+
+12/15/2607:23:35  devsetup64: Info : Remove file fail, info: 2
+
+12/15/2607:23:35  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\usbser.sys]
+
+12/15/2607:23:35  devsetup64: Info : Remove file fail, info: 5
+
+12/15/2607:23:35  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\ew_usbccgpfilter.sys]
+
+12/15/2607:23:35  devsetup64: Info : Remove file fail, info: 5
+
+12/15/2607:23:35  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\hw_cdcacm.sys]
+
+12/15/2607:23:35  devsetup64: Info : Remove file fail, info: 2
+
+12/15/2607:23:35  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\hwusbser.sys]
+
+12/15/2607:23:35  devsetup64: Info : Remove file fail, info: 2
+
+12/15/2607:23:35  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\hmemdm.sys]
+
+12/15/2607:23:35  devsetup64: Info : Remove file fail, info: 2
+
+12/15/2607:23:35  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\hwmob01.sys]
+
+12/15/2607:23:35  devsetup64: Info : Remove file fail, info: 2
+
+12/15/2607:23:35  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\hwadb.sys]
+
+12/15/2607:23:35  devsetup64: Info : Remove file fail, info: 2
+
+12/15/2607:23:35  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\hwusbser02.sys]
+
+12/15/2607:23:35  devsetup64: Info : Remove file fail, info: 2
+
+12/15/2607:23:35  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\diagswitchdrv.sys]
+
+12/15/2607:23:35  devsetup64: Info : Remove file fail, info: 2
+
+12/15/2607:23:35  devsetup64: 
+Info  : Remove driver file, OK.
+
+12/15/2607:23:35  devsetup64: ComDB before install: 252 88 1 0 0 0 0 0 0 0
+
+12/15/2607:23:35  devsetup64: CleanRegUsbFlagInfo Number of subkeys: 67
+
+12/15/2607:23:35  devsetup64: CleanRegUsbFlagInfo Found SYSTEM\CurrentControlSet\Control\usbflags\12D1107E0200 in UsbFlag,Delete OK
+
+12/15/2607:23:35  devsetup64: CleanRegUsbFlagInfo Found SYSTEM\CurrentControlSet\Control\usbflags\12D110920200 in UsbFlag,Delete OK
+
+12/15/2607:23:35  devsetup64: CleanRegUsbFlagInfo Found SYSTEM\CurrentControlSet\Control\usbflags\12D13A090100 in UsbFlag,Delete OK
+
+12/15/2607:23:35  devsetup64: 
+Number of values: 4
+
+12/15/2607:23:35  devsetup64: GetDriverInfo get D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\install.xml ok
+
+12/15/2607:23:35  devsetup64: GetInformationFromConfigFile xml path:D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\install.xml
+
+12/15/2607:23:35  devsetup64: 
+Info  : CoypInfFile begin....
+
+12/15/2607:23:35  devsetup64: 
+Info  : Install inf file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\hw_usbdev.inf]
+
+12/15/2607:23:36  devsetup64: Info  : Install inf file OK.
+
+12/15/2607:23:36  devsetup64: 
+Info  : Install inf file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\hw_quser.inf]
+
+12/15/2607:23:36  devsetup64: Info  : Install inf file OK.
+
+12/15/2607:23:36  devsetup64: 
+Info  : Install inf file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\hw_qumdm.inf]
+
+12/15/2607:23:37  devsetup64: Info  : Install inf file OK.
+
+12/15/2607:23:37  devsetup64: 
+Info  : Install inf file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\hw_goadb.inf]
+
+12/15/2607:23:37  devsetup64: Info  : Install inf file OK.
+
+12/15/2607:23:37  devsetup64: 
+Info  : Install inf file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\hw_gohdb.inf]
+
+12/15/2607:23:38  devsetup64: Info  : Install inf file OK.
+
+12/15/2607:23:38  devsetup64: 
+Info  : Install inf file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\hw_quusbnet.inf]
+
+12/15/2607:23:38  devsetup64: Info  : Install inf file OK.
+
+12/15/2607:23:38  devsetup64: 
+Info  : Install inf file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\cdc-acm.inf]
+
+12/15/2607:23:39  devsetup64: Info  : Install inf file OK.
+
+12/15/2607:23:39  devsetup64: 
+Info  : Install inf file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\ew_usbccgpfilter.inf]
+
+12/15/2607:23:39  devsetup64: Info  : Install inf file OK.
+
+12/15/2607:23:39  devsetup64: 
+Info  : Install inf file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\hw_cdcacm.inf]
+
+12/15/2607:23:40  devsetup64: Info  : Install inf file OK.
+
+12/15/2607:23:40  devsetup64: 
+Info  : Install inf file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\hw_cdcmdm.inf]
+
+12/15/2607:23:40  devsetup64: Info  : Install inf file OK.
+
+12/15/2607:23:40  devsetup64: 
+Info  : Install inf file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\mtp.inf]
+
+12/15/2607:23:42  devsetup64: Info  : Install inf file OK.
+
+12/15/2607:23:42  devsetup64: 
+Info  : Copy file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\hw_usbdev.sys] --> [C:\Windows\system32\drivers\hw_usbdev.sys] 
+
+12/15/2607:23:42  devsetup64: Info  : Copy file OK.
+
+12/15/2607:23:42  devsetup64: 
+Info  : Copy file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\hw_quusbmdm.sys] --> [C:\Windows\system32\drivers\hw_quusbmdm.sys] 
+
+12/15/2607:23:42  devsetup64: Info  : Copy file OK.
+
+12/15/2607:23:42  devsetup64: 
+Info  : Copy file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\hw_quusbnet.sys] --> [C:\Windows\system32\drivers\hw_quusbnet.sys] 
+
+12/15/2607:23:42  devsetup64: Info  : Copy file OK.
+
+12/15/2607:23:42  devsetup64: 
+Info  : Copy file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\usbser.sys] --> [C:\Windows\system32\drivers\usbser.sys] 
+
+12/15/2607:23:42  devsetup64: Error : Copy  file error.
+
+12/15/2607:23:42  devsetup64: 
+Info  : Copy file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\ew_usbccgpfilter.sys] --> [C:\Windows\system32\drivers\ew_usbccgpfilter.sys] 
+
+12/15/2607:23:42  devsetup64: Error : Copy  file error.
+
+12/15/2607:23:42  devsetup64: 
+Info  : Copy file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\hw_cdcacm.sys] --> [C:\Windows\system32\drivers\hw_cdcacm.sys] 
+
+12/15/2607:23:42  devsetup64: Info  : Copy file OK.
+
+12/15/2607:23:42  devsetup64: 
+Info  : Copy file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\WdfCoInstaller01009.dll] --> [C:\Windows\system32\WdfCoInstaller01009.dll] 
+
+12/15/2607:23:42  devsetup64: Info  : Copy file OK.
+
+12/15/2607:23:42  devsetup64: 
+Info  : Copy file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\WdfCoInstaller01009.dll] --> [C:\Windows\system32\drivers\WdfCoInstaller01009.dll] 
+
+12/15/2607:23:42  devsetup64: Info  : Copy file OK.
+
+12/15/2607:23:42  devsetup64: 
+Info  : Copy file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\WUDFUpdate_01009.dll] --> [C:\Windows\system32\drivers\WUDFUpdate_01009.dll] 
+
+12/15/2607:23:42  devsetup64: Info  : Copy file OK.
+
+12/15/2607:23:42  devsetup64: 
+Info  : Copy file [D:\Program Files (x86)\HwPCVR Assistant\PCCastScreen\DriverSetUp\IMU\Driver\X64\WinUSBCoInstaller2.dll] --> [C:\Windows\system32\drivers\winusbcoinstaller2.dll] 
+
+12/15/2607:23:42  devsetup64: Info  : Copy file OK.
+
+12/15/2607:23:42  devsetup64: GetDeviceClass DeviceClass:usb
+
+12/15/2607:23:42  devsetup64: GetDeviceService ,pstService:usbccgp,buffersize:8...
+
+12/15/2607:23:42  devsetup64: GetDeviceService exit,pstService:usbccgp...
+
+12/15/2607:23:42  devsetup64: Info  : SetupDiCallClassInstaller DIF_REMOVE SUC
+
+12/15/2607:23:42  devsetup64: Info[1-7]:usb\vid_12d1&pid_107e&rev_0200[usbccgp]  this is pnp2.1 device,Delete this device
+
+12/15/2607:23:43  devsetup64: Info[1-11]: Remove old device register Info, end...
+
+12/15/2607:23:43  devsetup64: Info[2-3]:Check fake PID 362a whether a mass storage device
+
+12/15/2607:23:43  devsetup64: Info[2-3]:Check fake PID 361a whether a mass storage device
+
+12/15/2607:23:43  devsetup64: Info[2-3]:Check fake PID 1801 whether a mass storage device
+
+12/15/2607:23:43  devsetup64: Info[2-3]:Check fake PID 1800 whether a mass storage device
+
+12/15/2607:23:43  devsetup64: Info[2-3]:Check fake PID 1032 whether a mass storage device
+
+12/15/2607:23:43  devsetup64: Info[2-3]:Check fake PID 1033 whether a mass storage device
+
+12/15/2607:23:43  devsetup64: Info[2-3]:Check fake PID 1030 whether a mass storage device
+
+12/15/2607:23:43  devsetup64: Info[2-3]:Check fake PID 1031 whether a mass storage device
+
+12/15/2607:23:46  devsetup64: Info  : Remove device register Info, END...
+
+12/15/2607:23:46  devsetup64: SUC: end...
+
+12/15/2619:20:28  devsetup64:  ----------------------------------------------------------
+
+12/15/2619:20:28  devsetup64: |                     Driver install                       |
+
+12/15/2619:20:28  devsetup64:  ----------------------------------------------------------
+
+12/15/2619:20:28  devsetup64: Info  : Driver Install Begin...
+
+12/15/2619:20:28  devsetup64: Equal to win8
+
+12/15/2619:20:28  devsetup64: Identifier: 
+
+12/15/2619:20:28  devsetup64: Find substring 64, So this is a 64bit OS
+
+12/15/2619:20:28  devsetup64: Info  : OS Version: Win8 64
+
+12/15/2619:20:28  devsetup64: Succeed : Check system info finish. 
+
+12/15/2619:20:28  devsetup64: GetDriverInfo get F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\install.xml ok
+
+12/15/2619:20:28  devsetup64: GetInformationFromConfigFile xml path:F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\install.xml
+
+12/15/2619:20:28  devsetup64: Identifier: 
+
+12/15/2619:20:28  devsetup64: Find substring 64, So this is a 64bit OS
+
+12/15/2619:20:28  devsetup64: Info: Driver path:F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64
+
+12/15/2619:20:28  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\hw_usbdev.sys]
+
+12/15/2619:20:28  devsetup64: Info  : Remove file OK.
+
+12/15/2619:20:28  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\hw_quusbmdm.sys]
+
+12/15/2619:20:28  devsetup64: Info  : Remove file OK.
+
+12/15/2619:20:28  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\hw_quusbnet.sys]
+
+12/15/2619:20:28  devsetup64: Info  : Remove file OK.
+
+12/15/2619:20:28  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\usbser.sys]
+
+12/15/2619:20:28  devsetup64: Info : Remove file fail, info: 5
+
+12/15/2619:20:28  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\ew_usbccgpfilter.sys]
+
+12/15/2619:20:28  devsetup64: Info : Remove file fail, info: 5
+
+12/15/2619:20:28  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\hw_cdcacm.sys]
+
+12/15/2619:20:28  devsetup64: Info : Remove file fail, info: 5
+
+12/15/2619:20:28  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\hwusbser.sys]
+
+12/15/2619:20:28  devsetup64: Info : Remove file fail, info: 2
+
+12/15/2619:20:28  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\hmemdm.sys]
+
+12/15/2619:20:28  devsetup64: Info : Remove file fail, info: 2
+
+12/15/2619:20:28  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\hwmob01.sys]
+
+12/15/2619:20:28  devsetup64: Info : Remove file fail, info: 2
+
+12/15/2619:20:28  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\hwadb.sys]
+
+12/15/2619:20:28  devsetup64: Info : Remove file fail, info: 2
+
+12/15/2619:20:28  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\hwusbser02.sys]
+
+12/15/2619:20:28  devsetup64: Info : Remove file fail, info: 2
+
+12/15/2619:20:28  devsetup64: 
+Info  : Remove file [C:\Windows\system32\drivers\diagswitchdrv.sys]
+
+12/15/2619:20:28  devsetup64: Info : Remove file fail, info: 2
+
+12/15/2619:20:28  devsetup64: IsDriverInfFiles:find[hw_usbdev.sys] in [C:\Windows\Inf\oem26.inf]
+
+12/15/2619:20:28  devsetup64: 
+Info  : Remove inf file [C:\Windows\Inf\oem26.inf]
+
+12/15/2619:20:28  devsetup64: Info  : Remove inf file OK.
+
+12/15/2619:20:28  devsetup64: IsDriverInfFiles:find[hw_quusbmdm.sys] in [C:\Windows\Inf\oem35.inf]
+
+12/15/2619:20:28  devsetup64: 
+Info  : Remove inf file [C:\Windows\Inf\oem35.inf]
+
+12/15/2619:20:28  devsetup64: Info  : Remove inf file OK.
+
+12/15/2619:20:28  devsetup64: IsDriverInfFiles:find[hw_quusbmdm.sys] in [C:\Windows\Inf\oem39.inf]
+
+12/15/2619:20:28  devsetup64: 
+Info  : Remove inf file [C:\Windows\Inf\oem39.inf]
+
+12/15/2619:20:29  devsetup64: Info  : Remove inf file OK.
+
+12/15/2619:20:29  devsetup64: IsDriverInfFiles:find[vid_12d1&pid_1035] in [C:\Windows\Inf\oem40.inf]
+
+12/15/2619:20:29  devsetup64: 
+Info  : Remove inf file [C:\Windows\Inf\oem40.inf]
+
+12/15/2619:20:29  devsetup64: Info  : Remove inf file[C:\Windows\Inf\oem40.inf] OK.
+
+12/15/2619:20:29  devsetup64: IsDriverInfFiles:find[hw_quusbnet.sys] in [C:\Windows\Inf\oem41.inf]
+
+12/15/2619:20:29  devsetup64: 
+Info  : Remove inf file [C:\Windows\Inf\oem41.inf]
+
+12/15/2619:20:29  devsetup64: Info  : Remove inf file OK.
+
+12/15/2619:20:29  devsetup64: IsDriverInfFiles:find[usbser.sys] in [C:\Windows\Inf\oem42.inf]
+
+12/15/2619:20:29  devsetup64: 
+Info  : Remove inf file [C:\Windows\Inf\oem42.inf]
+
+12/15/2619:20:29  devsetup64: Info  : Remove inf file OK.
+
+12/15/2619:20:29  devsetup64: IsDriverInfFiles:find[ew_usbccgpfilter.sys] in [C:\Windows\Inf\oem43.inf]
+
+12/15/2619:20:29  devsetup64: 
+Info  : Remove inf file [C:\Windows\Inf\oem43.inf]
+
+12/15/2619:20:30  devsetup64: Info  : Remove inf file OK.
+
+12/15/2619:20:30  devsetup64: IsDriverInfFiles:find[hw_cdcacm.sys] in [C:\Windows\Inf\oem44.inf]
+
+12/15/2619:20:30  devsetup64: 
+Info  : Remove inf file [C:\Windows\Inf\oem44.inf]
+
+12/15/2619:20:30  devsetup64: Info  : Remove inf file OK.
+
+12/15/2619:20:30  devsetup64: IsDriverInfFiles:find[hw_cdcacm.sys] in [C:\Windows\Inf\oem45.inf]
+
+12/15/2619:20:30  devsetup64: 
+Info  : Remove inf file [C:\Windows\Inf\oem45.inf]
+
+12/15/2619:20:30  devsetup64: Info  : Remove inf file OK.
+
+12/15/2619:20:30  devsetup64: IsDriverInfFiles:find[vid_12d1&pid_1051] in [C:\Windows\Inf\oem48.inf]
+
+12/15/2619:20:30  devsetup64: 
+Info  : Remove inf file [C:\Windows\Inf\oem48.inf]
+
+12/15/2619:20:30  devsetup64: Info  : Remove inf file[C:\Windows\Inf\oem48.inf] OK.
+
+12/15/2619:20:31  devsetup64: 
+Info  : Remove driver file, OK.
+
+12/15/2619:20:31  devsetup64: ComDB before install: 252 95 1 0 0 0 0 0 0 0
+
+12/15/2619:20:31  devsetup64: CleanRegUsbFlagInfo Number of subkeys: 68
+
+12/15/2619:20:31  devsetup64: CleanRegUsbFlagInfo Found SYSTEM\CurrentControlSet\Control\usbflags\12D1107E0200 in UsbFlag,Delete OK
+
+12/15/2619:20:31  devsetup64: CleanRegUsbFlagInfo Found SYSTEM\CurrentControlSet\Control\usbflags\12D1107E0299 in UsbFlag,Delete OK
+
+12/15/2619:20:31  devsetup64: CleanRegUsbFlagInfo Found SYSTEM\CurrentControlSet\Control\usbflags\12D110920200 in UsbFlag,Delete OK
+
+12/15/2619:20:31  devsetup64: CleanRegUsbFlagInfo Found SYSTEM\CurrentControlSet\Control\usbflags\12D13A090100 in UsbFlag,Delete OK
+
+12/15/2619:20:31  devsetup64: 
+Number of values: 4
+
+12/15/2619:20:31  devsetup64: GetDriverInfo get F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\install.xml ok
+
+12/15/2619:20:31  devsetup64: GetInformationFromConfigFile xml path:F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\install.xml
+
+12/15/2619:20:31  devsetup64: 
+Info  : CoypInfFile begin....
+
+12/15/2619:20:31  devsetup64: 
+Info  : Install inf file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\hw_usbdev.inf]
+
+12/15/2619:20:31  devsetup64: Info  : Install inf file OK.
+
+12/15/2619:20:31  devsetup64: 
+Info  : Install inf file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\hw_quser.inf]
+
+12/15/2619:20:32  devsetup64: Info  : Install inf file OK.
+
+12/15/2619:20:32  devsetup64: 
+Info  : Install inf file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\hw_qumdm.inf]
+
+12/15/2619:20:32  devsetup64: Info  : Install inf file OK.
+
+12/15/2619:20:32  devsetup64: 
+Info  : Install inf file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\hw_goadb.inf]
+
+12/15/2619:20:33  devsetup64: Info  : Install inf file OK.
+
+12/15/2619:20:33  devsetup64: 
+Info  : Install inf file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\hw_gohdb.inf]
+
+12/15/2619:20:33  devsetup64: Info  : Install inf file OK.
+
+12/15/2619:20:33  devsetup64: 
+Info  : Install inf file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\hw_quusbnet.inf]
+
+12/15/2619:20:34  devsetup64: Info  : Install inf file OK.
+
+12/15/2619:20:34  devsetup64: 
+Info  : Install inf file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\cdc-acm.inf]
+
+12/15/2619:20:35  devsetup64: Info  : Install inf file OK.
+
+12/15/2619:20:35  devsetup64: 
+Info  : Install inf file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\ew_usbccgpfilter.inf]
+
+12/15/2619:20:35  devsetup64: Info  : Install inf file OK.
+
+12/15/2619:20:35  devsetup64: 
+Info  : Install inf file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\hw_cdcacm.inf]
+
+12/15/2619:20:36  devsetup64: Info  : Install inf file OK.
+
+12/15/2619:20:36  devsetup64: 
+Info  : Install inf file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\hw_cdcmdm.inf]
+
+12/15/2619:20:36  devsetup64: Info  : Install inf file OK.
+
+12/15/2619:20:36  devsetup64: 
+Info  : Install inf file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\mtp.inf]
+
+12/15/2619:20:37  devsetup64: Info  : Install inf file OK.
+
+12/15/2619:20:37  devsetup64: 
+Info  : Copy file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\hw_usbdev.sys] --> [C:\Windows\system32\drivers\hw_usbdev.sys] 
+
+12/15/2619:20:37  devsetup64: Info  : Copy file OK.
+
+12/15/2619:20:37  devsetup64: 
+Info  : Copy file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\hw_quusbmdm.sys] --> [C:\Windows\system32\drivers\hw_quusbmdm.sys] 
+
+12/15/2619:20:37  devsetup64: Info  : Copy file OK.
+
+12/15/2619:20:37  devsetup64: 
+Info  : Copy file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\hw_quusbnet.sys] --> [C:\Windows\system32\drivers\hw_quusbnet.sys] 
+
+12/15/2619:20:37  devsetup64: Info  : Copy file OK.
+
+12/15/2619:20:37  devsetup64: 
+Info  : Copy file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\usbser.sys] --> [C:\Windows\system32\drivers\usbser.sys] 
+
+12/15/2619:20:37  devsetup64: Error : Copy  file error.
+
+12/15/2619:20:37  devsetup64: 
+Info  : Copy file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\ew_usbccgpfilter.sys] --> [C:\Windows\system32\drivers\ew_usbccgpfilter.sys] 
+
+12/15/2619:20:37  devsetup64: Error : Copy  file error.
+
+12/15/2619:20:37  devsetup64: 
+Info  : Copy file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\hw_cdcacm.sys] --> [C:\Windows\system32\drivers\hw_cdcacm.sys] 
+
+12/15/2619:20:37  devsetup64: Error : Copy  file error.
+
+12/15/2619:20:37  devsetup64: 
+Info  : Copy file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\WdfCoInstaller01009.dll] --> [C:\Windows\system32\WdfCoInstaller01009.dll] 
+
+12/15/2619:20:37  devsetup64: Info  : Copy file OK.
+
+12/15/2619:20:37  devsetup64: 
+Info  : Copy file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\WdfCoInstaller01009.dll] --> [C:\Windows\system32\drivers\WdfCoInstaller01009.dll] 
+
+12/15/2619:20:37  devsetup64: Info  : Copy file OK.
+
+12/15/2619:20:37  devsetup64: 
+Info  : Copy file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\WUDFUpdate_01009.dll] --> [C:\Windows\system32\drivers\WUDFUpdate_01009.dll] 
+
+12/15/2619:20:37  devsetup64: Info  : Copy file OK.
+
+12/15/2619:20:37  devsetup64: 
+Info  : Copy file [F:\PY\pchw\pcCastScreen\DriverSetUp\IMU\Driver\X64\WinUSBCoInstaller2.dll] --> [C:\Windows\system32\drivers\winusbcoinstaller2.dll] 
+
+12/15/2619:20:37  devsetup64: Info  : Copy file OK.
+
+12/15/2619:20:37  devsetup64: GetDeviceClass DeviceClass:usb
+
+12/15/2619:20:37  devsetup64: GetDeviceService ,pstService:usbccgp,buffersize:8...
+
+12/15/2619:20:37  devsetup64: GetDeviceService exit,pstService:usbccgp...
+
+12/15/2619:20:37  devsetup64: Info  : SetupDiCallClassInstaller DIF_REMOVE SUC
+
+12/15/2619:20:37  devsetup64: Info[1-9]: Can't find usb\vid_12d1&pid_107e&rev_0299[usbccgp] devnode's status, Delete this device
+
+12/15/2619:20:37  devsetup64: GetDeviceClass DeviceClass:usb
+
+12/15/2619:20:37  devsetup64: GetDeviceService ,pstService:usbccgp,buffersize:8...
+
+12/15/2619:20:37  devsetup64: GetDeviceService exit,pstService:usbccgp...
+
+12/15/2619:20:37  devsetup64: Info  : SetupDiCallClassInstaller DIF_REMOVE SUC
+
+12/15/2619:20:37  devsetup64: Info[1-7]:usb\vid_12d1&pid_107e&rev_0200[usbccgp]  this is pnp2.1 device,Delete this device
+
+12/15/2619:20:37  devsetup64: Info[1-11]: Remove old device register Info, end...
+
+12/15/2619:20:37  devsetup64: Info[2-3]:Check fake PID 362a whether a mass storage device
+
+12/15/2619:20:37  devsetup64: Info[2-3]:Check fake PID 361a whether a mass storage device
+
+12/15/2619:20:37  devsetup64: Info[2-3]:Check fake PID 1801 whether a mass storage device
+
+12/15/2619:20:37  devsetup64: Info[2-3]:Check fake PID 1800 whether a mass storage device
+
+12/15/2619:20:37  devsetup64: Info[2-3]:Check fake PID 1032 whether a mass storage device
+
+12/15/2619:20:37  devsetup64: Info[2-3]:Check fake PID 1033 whether a mass storage device
+
+12/15/2619:20:37  devsetup64: Info[2-3]:Check fake PID 1030 whether a mass storage device
+
+12/15/2619:20:37  devsetup64: Info[2-3]:Check fake PID 1031 whether a mass storage device
+
+12/15/2619:20:41  devsetup64: Info  : Remove device register Info, END...
+
+12/15/2619:20:41  devsetup64: SUC: end...
+

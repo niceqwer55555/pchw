@@ -1,0 +1,7 @@
+{
+  "name": "cf20vive",
+  "directory": "",
+  "resourceOnly": false,
+  "alwaysActivate": true,
+  "hmd_presence": []
+}

@@ -9,7 +9,7 @@
         <hardwareVersion>3.3</hardwareVersion>
         <blueToothVersion>0.0</blueToothVersion>
         <cameraHash>013468e2daba0638be6f33966efcdf4709f4f0f30fea8101e5b3b45d7576fc6254</cameraHash>
-        <leftHandleHash>0111c4b31f90f771ad675e85be731a41ff29f04584f9752f8f554b23f7039de846</leftHandleHash>
+        <leftHandleHash>01b22a70970fa085f0759b76240d164e61d257a69760c7e04816969d8264080dc5</leftHandleHash>
         <rightHandleHash>01cddeaf2ebee3eacef23dc57312dd40f953b7a6a0404e63996142705c3079ee43</rightHandleHash>
         <len>0</len>
         <IMUNum>0</IMUNum>
@@ -172,23 +172,23 @@
             <reserved>[ 0; 0; 0]</reserved>
             <imu1 name="st" version="">
                 <imuid>0</imuid>
-                <gFPS>250</gFPS>
-                <aFPS>250</aFPS>
+                <gFPS>100</gFPS>
+                <aFPS>100</aFPS>
                 <handlerDelayCam2IMU>-0.032</handlerDelayCam2IMU>
                 <gravityConstant>9.8</gravityConstant>
                 <needCompensate>1</needCompensate>
-                <gyroBias>[ 0.007812924654; 0.0003743302609; -0.004067181702]</gyroBias>
-                <gyroScale>[ 1.00005167; 1.001241369; 1.001162289]</gyroScale>
-                <gyroMisalign>[ 0.002942513432; -0.01169864285; 0.003521607075]</gyroMisalign>
-                <accelBias>[ -0.002828234288; -0.01276086323; -0.01967703831]</accelBias>
-                <accelScale>[ 0.996156182; 0.9927915389; 0.9938626199]</accelScale>
-                <accelMisalign>[ -0.001344042074; 0.002990715351; 0.006223852832]</accelMisalign>
-                <gyro2accel>[ 0.002103510417; 0.005288729498; 0.001591354828; 0.9999825359]</gyro2accel>
+                <gyroBias>[ -0.009088157682; 0.03222876443; -0.00103535406]</gyroBias>
+                <gyroScale>[ 0.9937141869; 0.9960707111; 0.9912789185]</gyroScale>
+                <gyroMisalign>[ 0.003642372368; -0.01276121744; -0.0005053866803]</gyroMisalign>
+                <accelBias>[ -0.1379182866; 0.0485181873; 0.07173592292]</accelBias>
+                <accelScale>[ 0.9879914061; 0.9939812492; 0.98450755]</accelScale>
+                <accelMisalign>[ 0.002367708063; 0.01672546051; -0.0005143840615]</accelMisalign>
+                <gyro2accel>[ -0.001162289675; 0.00629816398; -0.0005534992518; 0.9999793377]</gyro2accel>
                 <gyroNoiseSigma>0.000255</gyroNoiseSigma>
                 <accelNoiseSigma>0.003</accelNoiseSigma>
                 <gyroBiasSigma>3e-05</gyroBiasSigma>
                 <accelBiasSigma>0.00075</accelBiasSigma>
-                <extrinsicThi>[ 0.001290412318; -0.9120455477; -0.002399960269; -0.4100798629; -0.01317864319; -0.00336586252; 0.03287582035]</extrinsicThi>
+                <extrinsicThi>[ 0.006581876775; -0.9065993015; -0.008333571004; -0.4218589065; -0.01544853696; -0.001977475762; 0.03720532216]</extrinsicThi>
             </imu1>
         </Handler1>
         <Handler2 name="default" version="1.0">

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ParaSetting>
+    <Common>
+        <autoStart>0</autoStart>
+        <bitrate>30</bitrate>
+        <bitrateMode>0</bitrateMode>
+        <FixedGaze>0</FixedGaze>
+        <encoderWidth>1600</encoderWidth>
+        <encoderHeight>1600</encoderHeight>
+        <sizeId>0</sizeId>
+        <fpsId>0</fpsId>
+        <encoderId>0</encoderId>
+        <fps>72</fps>
+        <encoder>0</encoder>
+        <log>1</log>
+        <csvlog>0</csvlog>
+        <mannualUpdate>0</mannualUpdate>
+    </Common>
+</ParaSetting>

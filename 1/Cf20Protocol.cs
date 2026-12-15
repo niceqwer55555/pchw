@@ -275,8 +275,16 @@ internal static class Cf20Settings
     internal static void Remember(string address)
     {
         address = (address ?? "").ToUpperInvariant();
+        if (address.Length == 0) return;
         var known = ReadKnown();
-        if (known.Contains(address)) return;
+        // 旧版本按小端顺序保存地址（如 AA:BB:.. 存成 FF:EE:..）。写入正确地址时
+        // 顺手把同一只手柄的反序旧记录删掉，避免下次启动先尝试一个打不开的地址。
+        string reversed = ReverseAddress(address);
+        known.RemoveAll(delegate(string a)
+        {
+            return string.Equals(a, address, StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(a, reversed, StringComparison.OrdinalIgnoreCase);
+        });
         known.Add(address);
         try
         {
@@ -288,6 +296,13 @@ internal static class Cf20Settings
             File.WriteAllText(HistoryPath, new JavaScriptSerializer().Serialize(body), new UTF8Encoding(false));
         }
         catch { }
+    }
+
+    static string ReverseAddress(string address)
+    {
+        var parts = address.Split(':');
+        Array.Reverse(parts);
+        return string.Join(":", parts);
     }
 
     // 记住设备显示名（扫描到的 BLE 名称），供 UI 显示「左手/右手具体绑了哪只手柄」

@@ -1,0 +1,114 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Window shadowcorner="0,0,0,0" size="1368,892" caption="0,0,0,40" shadowattached="false" roundcorner="32,32">
+	<VBox bkcolor="black">
+		<HBox height="40">
+			<Label class="font16R_40white" name="lb_cast_set" width="auto" textid="STRING_TIP" margin="24,15,0,0"/>
+			<HBox />
+			<Button name="minbtn" height="32" width="48" normalimage="ic_min_normal.png" hotimage="ic_min_hover.png" pushedimage="ic_min_hover.png" margin="0,8,0,0"/>
+			<Button name="closebtn" height="32" width="48" normalimage="ic_close_normal.png" hotimage="ic_close_hover.png" pushedimage="ic_close_hover.png" margin="0,8,8,0"/>
+		</HBox>
+		
+		<LabelBox height="auto" margin="140,48,140,0">
+			<HBox height="auto">
+				<Label bkimage="ic_brightness.png" width="32" height="32"/>
+				<VBox height="auto" width="1056">
+					<HBox height="auto">
+						<Label class="font24R_86white" textid="STRING_CAST_BRIGHT" width="auto" height="auto" margin="24,0,0,0"/>
+						<HBox />
+						<Label class="font24R_86white" name="brightness_value" text="50" width="auto" height="auto"/>
+					</HBox>	
+					<Slider class="slider_screen" name="brightness" margin="24,21,0,0"/>
+				</VBox>
+			</HBox>
+		</LabelBox>
+		
+		<LabelBox height="auto" margin="140,24,140,0">
+			<HBox height="auto">
+				<Label bkimage="ic_focus.png" width="32" height="32"/>
+				<VBox height="auto" width="1056">
+					<HBox height="auto">
+						<Label class="font24R_86white" textid="STRING_CAST_DISTANCE" width="auto" height="auto" margin="24,0,0,0"/>
+						<HBox />
+						<Label class="font24R_86white" name="distance_value" text="50" width="auto" height="auto"/>
+					</HBox>	
+					<Slider class="slider_screen" name="distance" margin="24,21,0,0"/>
+				</VBox>
+			</HBox>
+		</LabelBox>
+		
+		<LabelBox height="auto" margin="140,24,140,0">
+			<HBox height="auto">
+				<Label bkimage="ic_height.png" width="32" height="32"/>
+				<VBox height="auto" width="1056">
+					<HBox height="auto">
+						<Label class="font24R_86white" textid="STRING_CAST_HEIGHT" width="auto" height="auto" margin="24,0,0,0"/>
+						<HBox />
+						<Label class="font24R_86white" name="screenheight_value" text="50" width="auto" height="auto"/>
+					</HBox>	
+					<Slider class="slider_screen" name="screenheight" margin="24,21,0,0"/>
+				</VBox>
+			</HBox>
+		</LabelBox>
+		
+		<LabelBox height="auto" margin="140,24,140,0">
+			<HBox height="auto">
+				<Label bkimage="ic_curvature.png" width="32" height="32"/>
+				<VBox height="auto" width="1056">
+					<HBox height="auto">
+						<Label class="font24R_86white" textid="STRING_CAST_CURVATURE" width="auto" height="auto" margin="24,0,0,0"/>
+						<HBox />
+						<Label class="font24R_86white" name="curvature_value" text="50" width="auto" height="auto"/>
+					</HBox>	
+					<Slider class="slider_screen" name="curvature" margin="24,21,0,0"/>
+				</VBox>
+			</HBox>
+		</LabelBox>
+		
+		<LabelBox height="auto" margin="140,40,140,0">
+			<HBox height="auto">
+				<Label bkimage="ic_rendering.png" width="32" height="32"/>
+				<VBox height="auto">
+					<HBox height="auto">
+						<VBox height="auto">
+							<Label class="font24R_86white" textid="STRING_CAST_RENDER" width="auto" height="auto" margin="24,0,0,0"/>
+							<Label class="font16R_60white" textid="STRING_CAST_TIP" width="auto" height="auto" margin="24,6,0,0"/>	
+						</VBox>
+						<HBox />
+						<CheckBox class="btn_switch" name="ch_fulscreen" height="28" width="52" valign="center"/>
+					</HBox>
+					<Control class="splitline_hor" width="stretch" margin="24,15,0,0"/>
+				</VBox>
+			</HBox>
+		</LabelBox>
+		
+		<LabelBox height="auto" margin="140,0,140,0">
+			<VBox height="auto">
+				<HBox height="auto">
+					<Label bkimage="ic_viewlock.png" width="32" height="32" margin="0,16,0,16"/>
+					<Label class="font24R_86white" textid="STRING_CAST_VIEWLOCK" width="auto" height="auto" margin="24,0,0,0" valign="center"/>
+					<HBox />
+					<CheckBox class="btn_switch" name="ch_viewlock" height="28" width="52" valign="center"/>
+				</HBox>
+				<Control class="splitline_hor" width="stretch" margin="56,0,0,0"/>
+			</VBox>
+		</LabelBox>
+		
+		<LabelBox height="auto" margin="140,0,140,0">
+			<HBox height="auto">
+				<Label bkimage="ic_multi_screen.png" width="32" height="32" margin="0,16,0,16"/>
+				<Label class="font24R_86white" textid="STRING_CAST_MULSCREEN" width="auto" height="auto" margin="24,0,0,0" valign="center"/>
+				<HBox />
+				<CheckBox class="btn_switch" name="ch_multiscreen" height="28" width="52" valign="center"/>
+			</HBox>
+		</LabelBox>
+		
+		<VBox />
+		
+		<HBox height="144">
+			<HBox />
+			<Button class="btn_azure" name="btn_defalut" textid="STRING_CAST_DEFALUT" margin="0,32,0,56"/>
+			<Button class="btn_azure" name="btn_backwindow" textid="STRING_CAST_RESET" margin="64,32,0,56"/>
+			<HBox />
+		</HBox>
+	</VBox>
+</Window>

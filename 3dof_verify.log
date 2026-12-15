@@ -1,0 +1,33 @@
+=== HUAWEI VR Glass 一键启动（3DoF 模式）===
+管理员权限: 是
+[0] 清理残留进程（含其它模式 exe）与崩溃标记
+    无崩溃标记
+[1] 检测 VR Glass
+    OK  \\.\DISPLAY2  Generic PnP Monitor  [MONITOR\HWV0003\{4d36e96e-e325-11ce-bfc1-08002be10318}\0007]
+    HID IMU (VID_12D1&PID_1092): OK
+[2] NVIDIA 直连白名单
+    非 NVIDIA 显卡，跳过。
+[3] 设置 VR Glass 显示模式 3200x1600@90  位置 0,-1600
+    该显示器未提供 3200x1600 模式，保持现状。
+[4] SteamVR 外部驱动（3DoF）
+    VR Glass 系统驱动(虚拟显示/IMU): 已安装
+    D:\Program Files\Steam\steamapps\common\SteamVR\bin\win32\vrpathreg.exe
+    huaweicv1pro 已登记: 否
+    驱动补丁：NVAPI 无限重试已修补，跳过。
+    vrpathreg adddriver 退出码 0
+    已移除 1 个无关外部驱动
+[5] SteamVR 加载项随模式同步
+    加载项[3DoF]: driver_huaweicv1pro=开, driver_cf20vive=开
+    无安全模式封锁残留
+[6] 外设与追踪服务
+    NOLO_HOME 启动后已恢复本模式驱动登记（移除 NOLO 官方驱动 1 条保留）
+    已伪造 NOLO 共享内存（4 字节长度 + NOLO 原版 JSON，驱动 Init 必需）
+    玩家身高已设为 170cm（standing 零点 0,+1.70,0）
+    写入: D:\Program Files\Steam\config\chaperone_info.vrchap
+[6] SteamVR
+    SteamVR 目录: F:\PY\SteamVR2.18.4\SteamVR
+    已启动 F:\PY\SteamVR2.18.4\SteamVR\bin\win64\vrmonitor.exe
+    校验 SteamVR 实际状态（最多等 30 秒）...
+    SteamVR 已生效：huaweicv1pro 已注册为当前头显
+
+完成，但有 1 个警告（见上）。

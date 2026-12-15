@@ -2,6 +2,7 @@
 // 双手柄：每只手一个 BLE 连接 + 一个 ViveHandOutput，共享一个 UDP socket 收发帧/ACK。
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
@@ -64,38 +65,160 @@ internal sealed class Cf20Controller
 #endif
     }
 
-    // 自动连接已配对的手柄：从 controllers.json + hands.json 读出记忆地址与手别映射
+    // 自动连接已配对/已唤醒的手柄：先按历史地址直连，再扫描广播识别
     internal void AutoConnect(bool dual)
     {
 #if CF20_WINRT
-        var known = Cf20Settings.ReadKnown();
-        var hands = Cf20Settings.ReadHands();
-        int connected = 0;
-        foreach (var addr in known)
-        {
-            int hand = hands.ContainsKey(addr) ? hands[addr] : Cf20Protocol.HAND_RIGHT;
-            if (!dual && hand != Cf20Protocol.HAND_RIGHT) continue;
-            EnsureBle(hand);
-            var dev = new BleDeviceInfo { Address = addr, BluetoothAddress = ParseAddress(addr), Name = "已配对 CF20", Recognized = true };
-            _ble[hand].Connect(dev);
-            connected++;
-            if (!dual && connected >= 1) break;
-            if (dual && connected >= 2) break;
-        }
-        if (connected == 0)
-            _log("没有已配对的手柄，请先点「扫描手柄」配对。");
-        else
-            _log("正在自动连接 " + connected + " 只已配对手柄…（唤醒手柄后会自动连上）");
+        AutoConnectAsync(dual);
 #else
         _log("自动连接需要 Windows 版本。");
 #endif
     }
 
-    static ulong ParseAddress(string s)
+#if CF20_WINRT
+    bool _autoConnecting;
+
+    async void AutoConnectAsync(bool dual)
     {
-        ulong v = 0;
-        foreach (var part in s.Split(':')) v = (v << 8) | Convert.ToUInt32(part, 16);
-        return v;
+        if (_autoConnecting) { _log("自动连接已在进行中…"); return; }
+        _autoConnecting = true;
+        try
+        {
+            var known = Cf20Settings.ReadKnown();
+            var names = Cf20Settings.ReadNames();
+            var hands = Cf20Settings.ReadHands();
+            var seen = new HashSet<ulong>();
+            bool[] used = new bool[2];
+            int wanted = dual ? 2 : 1;
+            int connected = 0;
+
+            // 1) 历史地址直连：不依赖广播，手柄已连接/未广播时最快
+            foreach (var addr in known)
+            {
+                if (connected >= wanted) break;
+                ulong num;
+                if (!TryParseAddress(addr, out num)) continue;
+                if (seen.Contains(num) || seen.Contains(SwapNumber(num))) continue;
+                int hand = PickHand(addr, hands, used, dual);
+                if (hand < 0) continue;
+                EnsureBle(hand);
+                var dev = new BleDeviceInfo {
+                    Address = addr, BluetoothAddress = num, Name = NameForAddress(addr, names), Recognized = true
+                };
+                // ConnectAsync 会把 dev.Address 改写成系统返回的真实地址（并纠正旧版反序地址）
+                if (await _ble[hand].ConnectAsync(dev))
+                {
+                    used[hand] = true; connected++;
+                    seen.Add(dev.BluetoothAddress);
+                    SaveHandAssignment(dev.Address, hand);
+                    Cf20Settings.SaveName(dev.Address, dev.Name);
+                    hands = Cf20Settings.ReadHands();
+                }
+            }
+
+            // 2) 扫描广播：识别 Windows 已配对但从未被本工具记住的手柄，或等待用户唤醒
+            if (connected < wanted)
+            {
+                _log(connected == 0 ? "正在扫描已配对/唤醒中的 CF20 手柄…" : "继续扫描另一只 CF20 手柄…");
+                var found = await Cf20Ble.FindCf20Async(wanted - connected, 8000, KnownNumbers(known));
+                foreach (var dev in found)
+                {
+                    if (connected >= wanted) break;
+                    if (seen.Contains(dev.BluetoothAddress) || seen.Contains(SwapNumber(dev.BluetoothAddress))) continue;
+                    int hand = PickHand(dev.Address, hands, used, dual);
+                    if (hand < 0) continue;
+                    EnsureBle(hand);
+                    if (await _ble[hand].ConnectAsync(dev))
+                    {
+                        used[hand] = true; connected++;
+                        seen.Add(dev.BluetoothAddress);
+                        SaveHandAssignment(dev.Address, hand);
+                        Cf20Settings.SaveName(dev.Address, dev.Name);
+                        hands = Cf20Settings.ReadHands();
+                    }
+                }
+            }
+
+            if (connected == 0)
+                _log("没有找到可用的 CF20 手柄：按一下手柄任意键唤醒，或点「扫描手柄」重新配对。");
+            else
+                _log("自动连接完成：已连接 " + connected + " 只手柄。");
+        }
+        catch (Exception e) { _log("自动连接失败：" + e.Message); }
+        finally { _autoConnecting = false; }
+    }
+#endif
+
+    // 单手柄模式固定占右手；双手柄模式优先用 hands.json 记住的手别，冲突时换到空闲手
+    static int PickHand(string address, Dictionary<string, int> hands, bool[] used, bool dual)
+    {
+        if (!dual) return used[Cf20Protocol.HAND_RIGHT] ? -1 : Cf20Protocol.HAND_RIGHT;
+        int mapped = MappedHand(hands, address);
+        if (mapped >= 0 && !used[mapped]) return mapped;
+        if (mapped >= 0)
+        {
+            int other = mapped == Cf20Protocol.HAND_RIGHT ? Cf20Protocol.HAND_LEFT : Cf20Protocol.HAND_RIGHT;
+            return used[other] ? -1 : other;
+        }
+        if (!used[Cf20Protocol.HAND_RIGHT]) return Cf20Protocol.HAND_RIGHT;
+        return used[Cf20Protocol.HAND_LEFT] ? -1 : Cf20Protocol.HAND_LEFT;
+    }
+
+    static int MappedHand(Dictionary<string, int> hands, string address)
+    {
+        int hand;
+        if (hands.TryGetValue(address, out hand)) return hand;
+        // 旧版本用反序地址写过 hands.json，再按反序字符串匹配一次
+        if (hands.TryGetValue(ReverseAddressString(address), out hand)) return hand;
+        return -1;
+    }
+
+    static string NameForAddress(string address, Dictionary<string, string> names)
+    {
+        string name;
+        if (names.TryGetValue(address, out name) && !string.IsNullOrEmpty(name)) return name;
+        if (names.TryGetValue(ReverseAddressString(address), out name) && !string.IsNullOrEmpty(name)) return name;
+        return "已配对 CF20";
+    }
+
+    static ulong[] KnownNumbers(List<string> known)
+    {
+        var result = new List<ulong>();
+        foreach (var addr in known)
+        {
+            ulong num;
+            if (TryParseAddress(addr, out num)) result.Add(num);
+        }
+        return result.ToArray();
+    }
+
+    static string ReverseAddressString(string address)
+    {
+        if (string.IsNullOrEmpty(address)) return "";
+        var parts = address.Split(':');
+        Array.Reverse(parts);
+        return string.Join(":", parts);
+    }
+
+    static ulong SwapNumber(ulong v)
+    {
+        return ((v & 0xFFUL) << 40) | ((v & 0xFF00UL) << 24) | ((v & 0xFF0000UL) << 8) |
+               ((v & 0xFF000000UL) >> 8) | ((v & 0xFF00000000UL) >> 24) | ((v & 0xFF0000000000UL) >> 40);
+    }
+
+    static bool TryParseAddress(string s, out ulong v)
+    {
+        v = 0;
+        if (string.IsNullOrEmpty(s)) return false;
+        var parts = s.Split(':');
+        if (parts.Length != 6) return false;
+        foreach (var part in parts)
+        {
+            uint b;
+            if (!uint.TryParse(part, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out b) || b > 0xFF) return false;
+            v = (v << 8) | b;
+        }
+        return true;
     }
 
     // 把某设备连到指定手
@@ -248,8 +371,19 @@ internal sealed class Cf20Controller
 
     internal void SaveHandAssignment(string address, int hand)
     {
+        if (string.IsNullOrEmpty(address)) return;
         var hands = Cf20Settings.ReadHands();
-        hands[address.ToUpperInvariant()] = hand;
+        string canonical = address.ToUpperInvariant();
+        ulong num;
+        bool hasNum = TryParseAddress(canonical, out num);
+        // 旧版用反序地址保存过同一条记录，写入前先清掉，避免同一只手柄出现两条手别映射
+        foreach (var key in new List<string>(hands.Keys))
+        {
+            ulong old;
+            if (hasNum && TryParseAddress(key, out old) && (old == num || SwapNumber(old) == num))
+                hands.Remove(key);
+        }
+        hands[canonical] = hand;
         Cf20Settings.SaveHands(hands);
     }
 }

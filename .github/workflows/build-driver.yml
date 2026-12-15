@@ -220,9 +220,17 @@ jobs:
           # 2) 配置文件（仓库根 1/ 下；本步骤 working-directory 是 cf20-controller，需用绝对路径）
           Copy-Item (Join-Path $repoRoot "1/VrGlassLauncher.config.json") (Join-Path $stage "VrGlassLauncher.config.json")
           Copy-Item (Join-Path $repoRoot "1/trackConfig.json") (Join-Path $stage "trackConfig.json")
-          # 3) 双手柄驱动 DLL + manifest
-          Copy-Item "driver/cf20vive/bin/win64/driver_cf20vive.dll" (Join-Path $stage "driver_cf20vive.dll")
-          Copy-Item "driver/cf20vive/driver.vrdrivermanifest" (Join-Path $stage "driver.vrdrivermanifest")
+          # 3) 双手柄驱动：整目录复制到 driver\cf20vive（SteamVR 标准结构）。
+          #    关键：绝不能平铺到包根！启动器 Cf20DriverDir/FindCf20DriverDir 从自身目录
+          #    拼 driver\cf20vive 登记；旧版平铺方案导致登记到配置指向的旧版单手柄 dll(只有右手)，
+          #    新编译的双柄 dll 从未被 SteamVR 加载 → 双手柄不生效。
+          $cf20DrvSrc = Join-Path $repoRoot "cf20-controller\driver\cf20vive"
+          if (Test-Path $cf20DrvSrc) {
+            Copy-Item $cf20DrvSrc (Join-Path $stage "driver\cf20vive") -Recurse
+          } else {
+            # 回退：若上一步 Build-Driver 只输出到当前工作目录，从相对路径复制
+            Copy-Item "driver/cf20vive" (Join-Path $stage "driver\cf20vive") -Recurse
+          }
           # 3a) Xbox 模式所需的 ViGEm 客户端库（DllImport 从 exe 同目录加载）
           $viGEm = Join-Path $repoRoot "CF20-Controller-v0.1.2-windows-x64/CF20-Controller/third_party/vigem/ViGEmClient.dll"
           if (Test-Path $viGEm) { Copy-Item $viGEm (Join-Path $stage "ViGEmClient.dll") }
@@ -230,6 +238,15 @@ jobs:
           Copy-Item (Join-Path $repoRoot "driver\huaweicv1pro") (Join-Path $stage "driver\huaweicv1pro") -Recurse
           # 3c) 华为官方 6DoF 驱动 huaweiVR（6DoF 模块，含 SLAM + 原生左右手柄）
           Copy-Item (Join-Path $repoRoot "driver\huaweiVR") (Join-Path $stage "driver\huaweiVR") -Recurse
+          # 3d) driver_huaweiVR.dll 硬编码按 <注册表Path>\steamVRDriver\huaweiVR\bin\win64 找
+          #     VR6DOF.dll 与 data\map\Map_*.bin；注册表 Path 指向包根，因此包内必须同时提供
+          #     steamVRDriver\huaweiVR。旧包只有 driver\huaweiVR → Init 卡 21 秒 → 108（6DoF 不可用）。
+          $hw6Src = Join-Path $repoRoot "driver\huaweiVR"
+          if (Test-Path (Join-Path $repoRoot "steamVRDriver\huaweiVR\bin\win64\driver_huaweiVR.dll")) {
+            $hw6Src = Join-Path $repoRoot "steamVRDriver\huaweiVR"
+          }
+          New-Item -ItemType Directory -Force (Join-Path $stage "steamVRDriver") | Out-Null
+          Copy-Item $hw6Src (Join-Path $stage "steamVRDriver\huaweiVR") -Recurse
           # 4) 投屏模块：HwVRDesktop + 配置 + 使用说明
           Copy-Item (Join-Path $repoRoot "HwVRDesktop.exe") (Join-Path $stage "HwVRDesktop.exe")
           $dmIni = Join-Path $repoRoot "desktop-mode\desktop_mode.ini"
@@ -237,11 +254,35 @@ jobs:
           Copy-Item (Join-Path $repoRoot "desktop-mode\使用说明.md") (Join-Path $stage "投屏模式-使用说明.md")
           # 4a) 官方投屏模块：华为 PC VR 助手 v11 内置 PCCastScreen.exe + VR Glass 驱动安装器
           #     目录名必须是 pcCastScreen（HwPCVR.dll 内部硬编码 \PCCastScreen\... 加载依赖）
+          #     pcCastScreen\resources\ 下是 UI 布局 XML(global.xml/param/DisConnected.xml)与多语言
+          #     gdstrings.ini，PCCastScreen 启动必需，缺了会弹“缺少文件”。
           $pcCast = Join-Path $repoRoot "pcCastScreen"
           if (Test-Path $pcCast) { Copy-Item $pcCast (Join-Path $stage "pcCastScreen") -Recurse }
+          # 4a-2) 官方投屏参数配置：包根 config\（PCCastScreen.exe 用 ../config/ 引用，
+          #       含 setting.xml / ParamState.xml / DownloadUrl.xml 等），必须放在 exe 上一级。
+          $castCfg = Join-Path $repoRoot "config"
+          if (Test-Path $castCfg) { Copy-Item $castCfg (Join-Path $stage "config") -Recurse }
           # 4b) 6DoF 手柄姿态微调配置模板（首次应用时自动备份渲染模型到 pose_baseline\）
           $poseIni = Join-Path $repoRoot "pose.ini"
           if (Test-Path $poseIni) { Copy-Item $poseIni (Join-Path $stage "pose.ini") }
+          # 4c) 6DoF 头部追踪助手 HwPCVRAssistant（随包分发）。包根就是官方助手安装根
+          #     （config/firstUse/resources/steamVRDriver 同级），启动器 FindHwAssistant 优先找包根同名 exe；
+          #     缺了它 → 驱动能加载但头显无 6DoF 定位。
+          $asstFiles = @(
+            "HwPCVRAssistant.exe", "VRServer.dll", "ParsifalDownload.dll", "CPlusPlus.dll",
+            "libcrypto-1_1-x64.dll", "libssl-1_1-x64.dll", "cacert.pem"
+          )
+          foreach ($f in $asstFiles) {
+            $p = Join-Path $repoRoot $f
+            if (Test-Path $p) { Copy-Item $p (Join-Path $stage $f) -Force }
+          }
+          foreach ($d in @("firstUse", "resources")) {
+            $p = Join-Path $repoRoot $d
+            if (Test-Path $p) {
+              New-Item -ItemType Directory -Force (Join-Path $stage $d) | Out-Null
+              Copy-Item (Join-Path $p "*") (Join-Path $stage $d) -Recurse -Force
+            }
+          }
           # 5) 整合说明文档
           Copy-Item (Join-Path $repoRoot "README-双手柄整合说明.md") (Join-Path $stage "README-双手柄整合说明.md")
 
@@ -260,12 +301,15 @@ jobs:
           VrGlassOneClick.exe        命令行一键启动器
           VrGlassLauncher.config.json 启动器配置（新增 Mode 字段记住上次模式）
           trackConfig.json           手柄轨道配置
-          driver_cf20vive.dll        CF20 双手柄 OpenVR 驱动（hand=0 右手 / hand=1 左手）
-          driver.vrdrivermanifest    驱动清单
+          driver\cf20vive\          CF20 双手柄 OpenVR 驱动（bin\win64\driver_cf20vive.dll + manifest，hand=0 右手 / hand=1 左手）
           driver\huaweicv1pro\      3DoF 头显驱动（免装 NOLO，自动登记）
           driver\huaweiVR\          6DoF 官方驱动（SLAM + 原生左右手柄，自动登记）
+          steamVRDriver\huaweiVR\   6DoF 官方驱动的固定资源布局（注册表 Path 指向包根，驱动按此路径找 VR6DOF.dll/地图）
           HwVRDesktop.exe           投屏程序-自研（桌面镜像直出，随包编译）
-          pcCastScreen\             投屏程序-官方（华为原生 PCCastScreen + VR Glass 驱动安装器）
+          pcCastScreen\             投屏程序-官方（华为原生 PCCastScreen + VR Glass 驱动安装器 + resources UI 资源）
+          config\                   官方投屏参数配置（setting.xml/ParamState.xml 等，PCCastScreen 必需）
+          HwPCVRAssistant.exe       6DoF 头部追踪助手（包根即官方助手安装根，启动器自动识别并拉起）
+          firstUse\ / resources\    6DoF 助手首次使用引导与 UI 资源（助手启动必需）
           desktop_mode.ini          投屏配置（默认开启头动跟随）
           投屏模式-使用说明.md        投屏热键与配置说明
           pose.ini                  6DoF 手柄姿态偏移模板（左右手旋转/平移）

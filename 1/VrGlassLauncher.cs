@@ -112,12 +112,68 @@ internal sealed partial class MainForm : Form
             string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
             if (string.IsNullOrEmpty(exeDir)) return "";
             // 驱动登记用 steamVRDriver\huaweiVR（与注册表 Path 拼出的路径一致）；
-            // 老版本只有 driver\huaweiVR 时回退到它。
-            string p = Path.Combine(exeDir, @"steamVRDriver\huaweiVR");
-            if (Directory.Exists(p)) return p;
-            p = Path.Combine(exeDir, @"driver\huaweiVR");
-            return Directory.Exists(p) ? p : "";
+            // 老版本只有 driver\huaweiVR 时回退到它。优先选真正带驱动 DLL 的那份，
+            // 避免源码包里空目录抢先命中。
+            string s = Path.Combine(exeDir, @"steamVRDriver\huaweiVR");
+            string d = Path.Combine(exeDir, @"driver\huaweiVR");
+            string dll = @"bin\win64\driver_huaweiVR.dll";
+            if (File.Exists(Path.Combine(s, dll))) return s;
+            if (File.Exists(Path.Combine(d, dll))) return d;
+            if (Directory.Exists(s)) return s;
+            return Directory.Exists(d) ? d : "";
         }
+    }
+
+    // driver_huaweiVR.dll 固定按 <注册表Path>\steamVRDriver\huaweiVR\bin\win64 找
+    // VR6DOF.dll 和 SLAM 地图。历史发布包只带了 driver\huaweiVR，注册表 Path 指向包根后
+    // 该路径不存在 → Init 卡 21 秒 → watchdog → 108。这里在包根补齐目录布局（只补一次）。
+    static string EnsureHwDriverLayout(Action<string> log)
+    {
+        string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
+        if (string.IsNullOrEmpty(exeDir)) return "";
+        string dll = @"bin\win64\driver_huaweiVR.dll";
+        string target = Path.Combine(exeDir, @"steamVRDriver\huaweiVR");
+        string fallback = Path.Combine(exeDir, @"driver\huaweiVR");
+        if (File.Exists(Path.Combine(target, dll))) return target;
+        if (!File.Exists(Path.Combine(fallback, dll)))
+            return Directory.Exists(target) ? target : (Directory.Exists(fallback) ? fallback : "");
+        try
+        {
+            CopyDirectory(fallback, target);
+            if (File.Exists(Path.Combine(target, dll)))
+            {
+                log("    [6DoF] 已补齐 steamVRDriver\\huaweiVR 布局（驱动按注册表 Path 固定查找该目录）");
+                return target;
+            }
+            return fallback;
+        }
+        catch (Exception e)
+        {
+            log("    [6DoF] 补齐 steamVRDriver\\huaweiVR 失败: " + e.Message);
+            return fallback;
+        }
+    }
+
+    static void CopyDirectory(string src, string dst)
+    {
+        Directory.CreateDirectory(dst);
+        foreach (string f in Directory.GetFiles(src))
+            File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), true);
+        foreach (string d in Directory.GetDirectories(src))
+            CopyDirectory(d, Path.Combine(dst, Path.GetFileName(d)));
+    }
+
+    // 同一个 huaweiVR 驱动可能同时存在 driver\ 与 steamVRDriver\ 两份；
+    // 升级用户可能登记过旧路径。切换布局后要把另一份注销，避免驱动被加载两次。
+    static string AlternateHwDriverDir(string dir)
+    {
+        string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
+        if (string.IsNullOrEmpty(exeDir) || string.IsNullOrEmpty(dir)) return "";
+        string s = Path.Combine(exeDir, @"steamVRDriver\huaweiVR");
+        string d = Path.Combine(exeDir, @"driver\huaweiVR");
+        if (Normalize(dir) == Normalize(s)) return d;
+        if (Normalize(dir) == Normalize(d)) return s;
+        return "";
     }
 
     // 6DoF 关键：driver_huaweiVR.dll 从注册表读安装根目录，而不是从自身路径推断。
@@ -145,10 +201,44 @@ internal sealed partial class MainForm : Form
                 k.SetValue("Path", packRoot, RegistryValueKind.String);
                 if (!string.IsNullOrEmpty(steamVrDir))
                     k.SetValue("SteamVRInstalledPath", steamVrDir, RegistryValueKind.String);
+                // 参考 HwPcvrGreen：driver_huaweiVR.dll 首启时要读 XmlStatus 决定
+                // 是否按 vrglass-handler.xml（相机/手柄标定）初始化 SLAM。缺这个键
+                // 时即使 Path 正确也可能停在 HwSlamApi 之前。缺失才写，不覆盖用户值。
+                if (k.GetValue("XmlStatus") == null)
+                    k.SetValue("XmlStatus", "true", RegistryValueKind.String);
             }
-            log("    [6DoF] 驱动根路径已写入注册表: " + packRoot);
+            log("    [6DoF] 驱动根路径已写入注册表: " + packRoot + "（XmlStatus 已就绪）");
         }
         catch (Exception e) { log("    [6DoF] 写注册表失败: " + e.Message); }
+    }
+
+    // 6DoF 启动失败的头号原因：openvrpaths.vrpath 里残留了「别的版本/旧包」的 huaweiVR 登记。
+    // SteamVR 按驱动名去重，先找到哪份就加载哪份——即使注册表 Path 指向本包，被加载的仍是
+    // 旧目录里的 driver_huaweiVR.dll，它的 bin\win64 与本包资源不匹配 → LoadLibrary VR6DOF.dll
+    // error 126 → HmdNotFound(108)。参考 HwPcvrGreen 的 EnsureDriverRegistered：凡目录内有
+    // driver_huaweiVR.dll，或目录名以 huaweivr 结尾（已消失的登记），一律移除，只留本包这一条。
+    static void PruneOtherHuaweiVrDrivers(string vrpathreg, string keepDir, Action<string> log)
+    {
+        if (string.IsNullOrEmpty(vrpathreg)) return;
+        string keep = Normalize(keepDir);
+        var drop = new List<string>();
+        foreach (string d in ReadPathArray("external_drivers"))
+        {
+            if (string.IsNullOrEmpty(d)) continue;
+            if (Normalize(d) == keep) continue;                 // 本包驱动，保留
+            string n = Normalize(d);
+            bool isHwVr = File.Exists(Path.Combine(d, @"bin\win64\driver_huaweiVR.dll")) ||
+                          (!Directory.Exists(d) && n.EndsWith("\\huaweivr"));
+            if (isHwVr) drop.Add(d);
+        }
+        if (drop.Count == 0) { log("    6DoF：无其它残留的 huaweiVR 登记"); return; }
+        foreach (string d in drop)
+        {
+            log("    6DoF 移除旧 huaweiVR 登记: " + ShortDir(d));
+            RunVrPathReg(vrpathreg, "removedriver", d, log);
+        }
+        // vrpathreg 对已消失目录会静默跳过，直接改写 vrpath 兜底
+        RemoveDriversFromVrPathFile(drop);
     }
 
     // 6DoF 助手（HwPCVRAssistant.exe）提供头部 6DoF 追踪；它启动后会把注册表 Path
@@ -171,6 +261,16 @@ internal sealed partial class MainForm : Form
             }
         }
         catch { }
+        // 随包分发的助手（发布包根 = 官方助手安装根布局：config/firstUse/resources/steamVRDriver）
+        string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
+        if (!string.IsNullOrEmpty(exeDir))
+        {
+            string[] bundled = {
+                Path.Combine(exeDir, "HwPCVRAssistant.exe"),
+                Path.Combine(exeDir, "HwPCVR Assistant", "HwPCVRAssistant.exe")
+            };
+            foreach (string c in bundled) if (File.Exists(c)) return c;
+        }
         string[] cands = {
             @"D:\Program Files (x86)\HwPCVR Assistant\HwPCVRAssistant.exe",
             @"C:\Program Files\HwPCVR Assistant\HwPCVRAssistant.exe",
@@ -287,7 +387,7 @@ internal sealed partial class MainForm : Form
     Label _lblModeDesc;
     static string _cf20Exe = "";
     CheckBox chkStartCf20, chkCf20Dual, chkStartSteamVr, chkAutoAddons, chkSetDisplay, chkMove;
-    Button btnConnect, btnCheck, btnRefresh, btnBrowseVr, btnCf20Now;
+    Button btnConnect, btnCheck, btnExitMode, btnRefresh, btnBrowseVr, btnCf20Now;
     // 内置 CF20 配对面板（纯 C# 蓝牙，已脱离 Python 工具）
     ComboBox cboCf20Devices, cboCf20Hand, cboCf20Mode;
     Button btnCf20Scan, btnCf20Connect, btnCf20Recenter;
@@ -305,6 +405,7 @@ internal sealed partial class MainForm : Form
     string _glassDevice;
     string _glassName;
     bool _busy;
+    volatile bool _exiting;   // 退出模式进行中：防止重复点击，且不受 _busy（投屏驻留）影响
     // 模式切换清理：记录上一次应用的模式，避免 LoadConfig 初始化时误清理进程
     int _lastAppliedMode = -1;
     bool _formReady;
@@ -576,9 +677,17 @@ internal sealed partial class MainForm : Form
         btnCheck.Click += delegate { RunCheck(); };
         Controls.Add(btnCheck);
 
+        // 退出当前模式（三模式通用）：结束该模式拉起的所有进程/服务、禁用加载项、
+        // 释放共享内存，但不关闭启动器窗口，方便反复连接/切换。
+        btnExitMode = new Button();
+        btnExitMode.Text = "退出模式";
+        btnExitMode.SetBounds(452, 1028, 130, 48);
+        btnExitMode.Click += delegate { ExitCurrentMode(); };
+        Controls.Add(btnExitMode);
+
         lblStatus = new Label();
         lblStatus.Text = "就绪";
-        lblStatus.SetBounds(460, 1044, 408, 22);
+        lblStatus.SetBounds(592, 1044, 276, 22);
         Controls.Add(lblStatus);
 
         // --- 日志 ---
@@ -846,6 +955,42 @@ internal sealed partial class MainForm : Form
             }
             catch (Exception e) { Log("    清理异常: " + e.Message); }
             finally { SetBusy(false); }
+        });
+        t.IsBackground = true;
+        t.Start();
+    }
+
+    // 退出当前模式（3DoF / 6DoF / 投屏三模式通用）：
+    // 与关闭窗口时的收尾对称——停内置 CF20、结束本模式拉起的全部进程与服务、
+    // 禁用加载项、释放伪造共享内存、清崩溃标记；但不关闭启动器，也不改变模式选择，
+    // 方便用户看完画面后直接退出、再重新连接或切换到别的模式。
+    void ExitCurrentMode()
+    {
+        if (_exiting) { Log("    正在退出中，请稍候…"); return; }
+        int mode = CurrentMode();
+        string modeName = ModeName(mode);
+        _exiting = true;
+        Log("=== 退出【" + modeName + "】模式 ===");
+        SetStatus("正在退出【" + modeName + "】…");
+        var t = new Thread(delegate()
+        {
+            try
+            {
+                // 先停内置 CF20（断开手柄、释放 UDP/Xbox），再结束外部 exe
+                try { if (_cf20 != null) _cf20.Stop(); } catch { }
+                bool autoAddons = ReadConfig().AutoManageAddons;
+                int killed = StopRelatedServices();
+                ReleaseNoloSharedMemory();
+                ClearCrashTimestamp(Log);
+                // SteamVR 已停，禁用加载项不会被退出写回覆盖
+                if (autoAddons) SetAddonsEnabled(false, Log);
+                SetStatus("已退出【" + modeName + "】模式");
+                Log(killed == 0
+                    ? "    【" + modeName + "】已退出（无残留进程）；加载项已禁用，可重新连接。"
+                    : "    【" + modeName + "】已退出：结束 " + killed + " 个进程；加载项已禁用，可重新连接。");
+            }
+            catch (Exception e) { Log("    退出模式异常: " + e.Message); SetStatus("退出模式出错"); }
+            finally { _exiting = false; SetBusy(false); }
         });
         t.IsBackground = true;
         t.Start();
@@ -1272,14 +1417,16 @@ internal sealed partial class MainForm : Form
 
             // ===== 6DoF 模式：华为官方 huaweiVR 驱动（头显 + 原生左右手柄）=====
             bool is6 = (mode == MODE_6DOF);
+            // 6DoF 官方驱动只认 <包根>\steamVRDriver\huaweiVR；旧包只有 driver\huaweiVR 时先补齐布局
+            string hwDir = is6 ? EnsureHwDriverLayout(log) : "";
             if (!is6) EnsureDriverPatched(log);   // 3DoF：修补 huaweicv1pro 的 NVAPI 无限重试（必须在 SteamVR 加载驱动前）
             log("[4/6] SteamVR 外部驱动登记" + (is6 ? "（6DoF：huaweiVR）" : "（3DoF：huaweicv1pro + cf20vive）"));
-            if (is6 && HuaweiVrDriverDir.Length > 0)
+            if (is6 && hwDir.Length > 0)
             {
                 // driver_huaweiVR.dll 硬编码按 <注册表Path>\steamVRDriver\huaweiVR\bin\win64\ 找
                 // VR6DOF.dll 和 data\map\Map_*.bin；不写就找不到地图，Init 卡死 21 秒 →
                 // watchdog 杀掉 → safe mode 拉黑 → HmdNotFound(108)。注册表 Path 必须指向包根。
-                string packRoot = Path.GetDirectoryName(Path.GetDirectoryName(HuaweiVrDriverDir));
+                string packRoot = Path.GetDirectoryName(Path.GetDirectoryName(hwDir));
                 log("    [6DoF] 原注册表 Path: " + (ReadHwInstallPath().Length > 0 ? ReadHwInstallPath() : "(无)"));
                 WriteHwInstallPath(packRoot, vr, log);
             }
@@ -1291,9 +1438,17 @@ internal sealed partial class MainForm : Form
                 log("    vrpathreg: " + reg);
                 if (is6)
                 {
-                    if (Directory.Exists(HuaweiVrDriverDir)) RegisterDriver(reg, HuaweiVrDriverDir, false, log);
+                    if (Directory.Exists(hwDir))
+                    {
+                        RegisterDriver(reg, hwDir, false, log);
+                        // 关键：清掉其它版本/旧包残留的 huaweiVR 登记，只留本包这一条，
+                        // 否则 SteamVR 会按驱动名加载先找到的旧 DLL → VR6DOF.dll error 126 → 108。
+                        PruneOtherHuaweiVrDrivers(reg, hwDir, log);
+                        string altHw = AlternateHwDriverDir(hwDir);
+                        if (altHw.Length > 0 && Directory.Exists(altHw)) RegisterDriver(reg, altHw, true, log);
+                    }
                     else { log("    华为 6DoF 驱动缺失：exe 同目录需要 driver\\huaweiVR"); err++; }
-                    PruneStaleExternalDrivers(reg, HuaweiVrDriverDir, null, log);
+                    PruneStaleExternalDrivers(reg, hwDir, null, log);
                 }
                 else
                 {
@@ -1318,9 +1473,9 @@ internal sealed partial class MainForm : Form
             if (is6)
             {
                 log("    6DoF：华为官方驱动 + PCVR 助手（提供 6DoF 头部追踪），跳过 CF20 / NOLO 共享内存。");
-                if (HuaweiVrDriverDir.Length > 0)
+                if (hwDir.Length > 0)
                 {
-                    string packRoot = Path.GetDirectoryName(Path.GetDirectoryName(HuaweiVrDriverDir));
+                    string packRoot = Path.GetDirectoryName(Path.GetDirectoryName(hwDir));
                     StartHwAssistant(packRoot, vr, log); // 助手会改写注册表 Path，内部已复位
                 }
             }
@@ -1347,6 +1502,11 @@ internal sealed partial class MainForm : Form
                 EnsureStandingHeight(ReadConfig().StandingHeight, log);
             }
             Thread.Sleep(2000);
+
+            // 最后一道保险：助手（若启动）可能延迟改写注册表 Path。启动 SteamVR 前
+            // 再写回本包根路径，确保 driver_huaweiVR.dll 按 <Path>\steamVRDriver\huaweiVR 找到资源。
+            if (is6 && hwDir.Length > 0)
+                WriteHwInstallPath(Path.GetDirectoryName(Path.GetDirectoryName(hwDir)), vr, log);
 
             log("[6/6] 启动 SteamVR");
             if (doVr)
@@ -2359,6 +2519,8 @@ internal sealed partial class MainForm : Form
         _busy = busy;
         btnConnect.Enabled = !busy && _glassDevice != null;
         btnCheck.Enabled = !busy;
+        // btnExitMode 始终可用：投屏模式下连接线程会驻留(_busy=true)直到投屏进程退出，
+        // 若随 _busy 禁用就永远无法点"退出"来结束投屏；重入由 _exiting 单独守卫。
         btnRefresh.Enabled = !busy;
         btnCf20Now.Enabled = !busy;
         Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
@@ -2749,6 +2911,20 @@ internal sealed partial class MainForm : Form
 
     static string Cf20DriverDir(string cf20Exe)
     {
+        // 优先：启动器自身目录下的 driver\cf20vive —— 发布包自带的新编译双柄驱动
+        // （含左右手注册）。旧方案平铺 dll 到包根、却从配置指向的旧版 CF20 包找驱动，
+        // 导致登记的始终是旧版单手柄 dll（只有右手），双手柄不生效。
+        try
+        {
+            string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
+            if (!string.IsNullOrEmpty(exeDir))
+            {
+                string local = Path.Combine(exeDir, @"driver\cf20vive");
+                if (Directory.Exists(local)) return local;
+            }
+        }
+        catch { }
+        // 回退：配置指向的旧版外部 CF20 包（兼容用户既有安装）
         if (string.IsNullOrEmpty(cf20Exe)) return null;
         try
         {

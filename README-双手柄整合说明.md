@@ -12,6 +12,8 @@
 >
 > 在启动器顶部「运行模式」单选切换；切换即刻同步加载项组合，连接时按对应流程启动。
 > 投屏模块源码在 `desktop-mode/`，6DoF 驱动在 `driver/huaweiVR/`，均由 CI 自动编译/打包。
+> 6DoF 头部追踪助手 `HwPCVRAssistant.exe`（含 `firstUse/`、`resources/`）随包分发在发布包根目录，
+> 包根即官方助手安装根布局（`config/`、`pcCastScreen/`、`steamVRDriver/` 同级），启动器会自动识别并拉起。
 
 ## 一、整合后的目录结构
 

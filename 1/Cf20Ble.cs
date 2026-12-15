@@ -27,7 +27,6 @@ internal sealed class Cf20Ble
     BluetoothLEAdvertisementWatcher _watcher;
     BluetoothLEDevice _device;
     GattCharacteristic _notify;
-    readonly Dictionary<string, ulong> _found = new Dictionary<string, ulong>(StringComparer.OrdinalIgnoreCase);
     bool _connected;
 
     internal Cf20Ble(int hand, DevicesHandler onDevices, LinkHandler onLink, PacketHandler onPacket)
@@ -35,16 +34,26 @@ internal sealed class Cf20Ble
         _hand = hand; _onDevices = onDevices; _onLink = onLink; _onPacket = onPacket;
     }
 
-    static string FormatAddress(ulong ble)
+    // BluetoothLEDevice.BluetoothAddress 是 48 位地址按小端存放（高位补 0）。
+    // 必须先反序再跳过两个补零字节，否则得到的是“FF:EE:DD:CC:BB:AA”这种反序地址，
+    // 再由它反解回 ulong 就永远打不开设备（3DoF 自动连接失效的根因）。
+    internal static string FormatAddress(ulong ble)
     {
         var b = BitConverter.GetBytes(ble);
-        return string.Join(":", b.Take(6).Select(x => x.ToString("X2")));
+        Array.Reverse(b);
+        return string.Join(":", b.Skip(2).Select(x => x.ToString("X2")));
     }
-    static ulong ParseAddress(string s)
+    internal static ulong ParseAddress(string s)
     {
         ulong v = 0;
         foreach (var part in s.Split(':')) v = (v << 8) | Convert.ToUInt32(part, 16);
         return v;
+    }
+    // 旧版本按错误字节序保存过地址；反序一次即可兼容这些历史记录。
+    internal static ulong SwapAddress(ulong v)
+    {
+        return ((v & 0xFFUL) << 40) | ((v & 0xFF00UL) << 24) | ((v & 0xFF0000UL) << 8) |
+               ((v & 0xFF000000UL) >> 8) | ((v & 0xFF00000000UL) >> 24) | ((v & 0xFF0000000000UL) >> 40);
     }
 
     // 扫描 5 秒（与 Python 一致），回调设备列表
@@ -52,12 +61,14 @@ internal sealed class Cf20Ble
     {
         try
         {
-            StopScan();
-            _found.Clear();
+            StopScan(false);
+            lock (_pending) _pending.Clear();
+            int scanId = ++_scanId;
             _onLink("scanning", "正在扫描蓝牙，请按一下 CF20 的任意键唤醒…");
             _watcher = new BluetoothLEAdvertisementWatcher();
             _watcher.ScanningMode = BluetoothLEScanningMode.Active;
-            var timer = new Timer(delegate { StopScan(); }, null, 5000, Timeout.Infinite);
+            // 定时器捕获本次扫描的序号，避免上一次扫描的定时器提前停掉新扫描
+            _scanTimer = new Timer(delegate { if (scanId == _scanId) StopScan(true); }, null, 5000, Timeout.Infinite);
             _watcher.Received += (s, e) =>
             {
                 string addr = FormatAddress(e.BluetoothAddress);
@@ -68,7 +79,6 @@ internal sealed class Cf20Ble
                 if (e.Advertisement != null)
                     foreach (var u in e.Advertisement.ServiceUuids) uuids.Add(u.ToString());
                 bool rec = Cf20Protocol.IsCf20(name, uuids);
-                lock (_found) { if (!_found.ContainsKey(addr)) _found[addr] = e.BluetoothAddress; }
                 // 设备信息通过下面的定时器统一汇总回调
                 lock (_pending)
                 {
@@ -84,10 +94,15 @@ internal sealed class Cf20Ble
     }
 
     readonly Dictionary<string, BleDeviceInfo> _pending = new Dictionary<string, BleDeviceInfo>(StringComparer.OrdinalIgnoreCase);
+    Timer _scanTimer;
+    int _scanId;
 
-    void StopScan()
+    void StopScan(bool publish)
     {
+        _scanId++;
         try { if (_watcher != null) { _watcher.Stop(); _watcher = null; } } catch { }
+        try { if (_scanTimer != null) { _scanTimer.Dispose(); _scanTimer = null; } } catch { }
+        if (!publish) return;
         var list = new List<BleDeviceInfo>();
         lock (_pending) { list.AddRange(_pending.Values); }
         list.Sort((a, b) =>
@@ -109,12 +124,35 @@ internal sealed class Cf20Ble
     // 连接设备并订阅 NOTIFY 特征
     internal async void Connect(BleDeviceInfo dev)
     {
+        await ConnectAsync(dev);
+    }
+
+    // 返回是否连接成功，供自动连接流程按顺序分配左右手
+    internal async Task<bool> ConnectAsync(BleDeviceInfo dev)
+    {
         _onLink("connecting", "正在连接 CF20 并订阅输入数据…");
         try
         {
             Disconnect();
-            _device = await BluetoothLEDevice.FromBluetoothAddressAsync(dev.BluetoothAddress);
-            if (_device == null) throw new Exception("无法打开设备。");
+            if (dev == null) throw new Exception("设备信息为空。");
+            BluetoothLEDevice device = null;
+            if (dev.BluetoothAddress != 0)
+            {
+                try { device = await BluetoothLEDevice.FromBluetoothAddressAsync(dev.BluetoothAddress); }
+                catch { device = null; }
+            }
+            // 兼容旧版保存的反序地址：按反序再试一次
+            if (device == null && dev.BluetoothAddress != 0)
+            {
+                try { device = await BluetoothLEDevice.FromBluetoothAddressAsync(SwapAddress(dev.BluetoothAddress)); }
+                catch { device = null; }
+            }
+            if (device == null) throw new Exception("无法打开设备，请确认手柄已唤醒并已配对。");
+            _device = device;
+            // 以系统返回的真实地址为准，顺手把历史记录里的反序地址纠正过来
+            dev.BluetoothAddress = device.BluetoothAddress;
+            dev.Address = FormatAddress(device.BluetoothAddress);
+            if (!string.IsNullOrEmpty(device.Name)) dev.Name = device.Name;
             var svcs = await _device.GetGattServicesForUuidAsync(Guid.Parse(Cf20Protocol.SERVICE));
             if (svcs.Status != GattCommunicationStatus.Success || svcs.Services.Count == 0)
                 throw new Exception("设备没有 CF20 服务，请确认选中的是正确的手柄。");
@@ -130,18 +168,94 @@ internal sealed class Cf20Ble
                 delegate(BluetoothLEDevice sender, object args)
                 {
                     if (_device != null && _device.ConnectionStatus == BluetoothConnectionStatus.Disconnected)
+                    {
+                        _connected = false;
                         _onLink("idle", "手柄已断开");
+                    }
                 });
             _connected = true;
             Cf20Settings.Remember(dev.Address);
             if (!string.IsNullOrEmpty(dev.Name) && dev.Name != "未命名 BLE 设备" && dev.Name != "已配对 CF20")
                 Cf20Settings.SaveName(dev.Address, dev.Name);
             _onLink("connected", "蓝牙已连接，等待 CF20 数据（按一下手柄唤醒）");
+            return true;
         }
         catch (Exception ex)
         {
             _onLink("idle", "连接失败：" + ex.Message);
+            return false;
         }
+    }
+
+    // 自动连接用：监听广播，匹配 CF20 名称/服务，或在已知地址列表里（含历史反序地址）。
+    // 在 timeoutMs 内凑够 wanted 只就提前返回，否则超时返回已找到的设备。
+    internal static Task<List<BleDeviceInfo>> FindCf20Async(int wanted, int timeoutMs, ulong[] known)
+    {
+        var tcs = new TaskCompletionSource<List<BleDeviceInfo>>();
+        var found = new Dictionary<ulong, BleDeviceInfo>();
+        var gate = new object();
+        BluetoothLEAdvertisementWatcher watcher = null;
+        Timer timer = null;
+        bool finished = false;
+
+        Action finish = delegate
+        {
+            lock (gate)
+            {
+                if (finished) return;
+                finished = true;
+            }
+            try { if (watcher != null) watcher.Stop(); } catch { }
+            try { if (timer != null) timer.Dispose(); } catch { }
+            List<BleDeviceInfo> list;
+            lock (gate) { list = new List<BleDeviceInfo>(found.Values); }
+            list.Sort(delegate(BleDeviceInfo a, BleDeviceInfo b) { return b.Rssi.CompareTo(a.Rssi); });
+            tcs.TrySetResult(list);
+        };
+
+        try
+        {
+            if (wanted < 1) wanted = 1;
+            watcher = new BluetoothLEAdvertisementWatcher();
+            watcher.ScanningMode = BluetoothLEScanningMode.Active;
+            watcher.Received += delegate(BluetoothLEAdvertisementWatcher sender, BluetoothLEAdvertisementReceivedEventArgs e)
+            {
+                string name = "";
+                var uuids = new List<string>();
+                if (e.Advertisement != null)
+                {
+                    if (!string.IsNullOrEmpty(e.Advertisement.LocalName)) name = e.Advertisement.LocalName;
+                    foreach (var u in e.Advertisement.ServiceUuids) uuids.Add(u.ToString());
+                }
+                if (!Cf20Protocol.IsCf20(name, uuids) && !MatchesKnown(known, e.BluetoothAddress)) return;
+                bool enough;
+                lock (gate)
+                {
+                    if (finished) return;
+                    found[e.BluetoothAddress] = new BleDeviceInfo {
+                        Address = FormatAddress(e.BluetoothAddress),
+                        BluetoothAddress = e.BluetoothAddress,
+                        Name = string.IsNullOrEmpty(name) ? "已配对 CF20" : name,
+                        Rssi = e.RawSignalStrengthInDBm,
+                        Recognized = true
+                    };
+                    enough = found.Count >= wanted;
+                }
+                if (enough) ThreadPool.QueueUserWorkItem(delegate { finish(); });
+            };
+            timer = new Timer(delegate { finish(); }, null, timeoutMs, Timeout.Infinite);
+            watcher.Start();
+        }
+        catch { finish(); }
+        return tcs.Task;
+    }
+
+    static bool MatchesKnown(ulong[] known, ulong address)
+    {
+        if (known == null) return false;
+        for (int i = 0; i < known.Length; i++)
+            if (known[i] == address || SwapAddress(known[i]) == address) return true;
+        return false;
     }
 
     void OnValueChanged(GattCharacteristic sender, GattValueChangedEventArgs args)
