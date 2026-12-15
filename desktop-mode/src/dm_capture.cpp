@@ -375,22 +375,22 @@ void DmCapture::UpdateCursor(ID3D11Device* d) {
     ICONINFO ii;
     if (!GetIconInfo(ci.hCursor, &ii)) return;
     curHotX = ii.xHotspot; curHotY = ii.yHotspot;
-    // 记录图标原始尺寸，并算出热点在原图内的归一化比例。
-    // 注意：下面会把图标画成 64x64(S×S)仅供 GPU 采样，curW/curH 最终会被改成 S；
-    // 所以热点必须在这里用「原始像素 / 原始尺寸」换算成比例，之后乘图标显示尺寸才是正确的屏幕偏移。
+    // 热点在原图内的归一化比例：用「原始像素 / 原始尺寸」算出，之后乘显示尺寸即屏幕偏移。
+    // 显示尺寸固定 32x32（正常鼠标大小），不随原图或采样纹理尺寸变化。
     {
         BITMAP bm;
         int origW = 0, origH = 0;
         if (ii.hbmColor && GetObject(ii.hbmColor, sizeof(bm), &bm)) { origW = bm.bmWidth; origH = bm.bmHeight; }
         else if (ii.hbmMask && GetObject(ii.hbmMask, sizeof(bm), &bm)) { origW = bm.bmWidth; origH = bm.bmHeight / 2; }
         if (origW <= 0 || origH <= 0) { origW = 32; origH = 32; }
-        curW = (uint32_t)origW; curH = (uint32_t)origH;
         curHotU = (float)ii.xHotspot / (float)origW;
         curHotV = (float)ii.yHotspot / (float)origH;
         // 热点坐标偶尔会等于/超出尺寸（异形光标），夹到 [0,1] 防止画反方向
         if (curHotU < 0.0f) curHotU = 0.0f; else if (curHotU > 1.0f) curHotU = 1.0f;
         if (curHotV < 0.0f) curHotV = 0.0f; else if (curHotV > 1.0f) curHotV = 1.0f;
     }
+    // 固定显示尺寸 32x32；64x64 仅是 GPU 采样纹理分辨率，显示时映射回 32x32。
+    curW = 32; curH = 32;
     if (ii.hbmMask) DeleteObject(ii.hbmMask);
     if (ii.hbmColor) DeleteObject(ii.hbmColor);
     const int S = 64;
@@ -433,9 +433,9 @@ void DmCapture::UpdateCursor(ID3D11Device* d) {
         vd.Format = td.Format; vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; vd.Texture2D.MipLevels = 1;
         d->CreateShaderResourceView(t, &vd, &curSrv);
         t->Release();
-        curW = curH = S;
+        // curW/curH 固定为 32x32，绝不用采样纹理尺寸 S=64 覆盖（那会放大成 2 倍）。
         curHandle = ci.hCursor;
-        curAspect = 1.0f;
+        curAspect = (curH > 0) ? ((float)curW / (float)curH) : 1.0f;
     }
     DeleteObject(dib);
 }
