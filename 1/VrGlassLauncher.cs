@@ -230,16 +230,9 @@ internal sealed partial class MainForm : Form
         }
     }
 
-    // 眼镜屏位置：主屏右侧。原先放在主屏正上方（0,-1600）时，鼠标往上一移就落进 VR 全屏区域，
-    // 那里显示的是合成器画面、不画 Windows 光标，表现就是“鼠标/触摸板都失灵”。
-    static int TargetX
-    {
-        get { return Screen.PrimaryScreen != null ? Screen.PrimaryScreen.Bounds.Right : 1920; }
-    }
-    static int TargetY
-    {
-        get { return Screen.PrimaryScreen != null ? Screen.PrimaryScreen.Bounds.Top : 0; }
-    }
+    // 眼镜屏位置改由 ComputeGlassPosition 动态计算（官方助手布局：虚拟屏正下方 / 最右侧显示器右边）。
+    // 之前写死“主屏右侧/正上方”时，与虚拟屏重叠还会让 Windows 把眼镜屏挤到别处，SteamVR 的
+    // Headset Window 也就不在眼镜屏上。
 
     // NOLO 安装目录：由配置或自动探测决定，换机器无需改 exe
     static string NoloRoot = "";
@@ -1505,13 +1498,40 @@ internal sealed partial class MainForm : Form
         catch { return null; }
     }
 
+    // 官方 HwPCVRAssistant 的显示器布局（CheckDisplaySettings 实测）：
+    //   虚拟屏 HWI0000 在 (vx,vy) 1920x1080 时，把眼镜屏 HWV0003 摆到 (vx, vy-1080) —— 紧贴虚拟屏正下方；
+    //   没有虚拟屏时把眼镜屏放到最右侧显示器右边。SteamVR 扩展桌面模式的 "Headset Window"
+    //   会完整铺在眼镜屏上（实测 1920x1080 下窗口 rect 与眼镜屏 rect 完全一致），无需 3200x1600 也点亮。
+    static void ComputeGlassPosition(string glassDev, int glassH, out int tx, out int ty, Action<string> log)
+    {
+        int maxRight = 0;
+        string virtDev = null;
+        int virtX = 0, virtY = 0;
+        foreach (var d in GetDisplays())
+        {
+            if (string.Equals(d.DeviceName, glassDev, StringComparison.OrdinalIgnoreCase)) continue;
+            var cur = new DEVMODE();
+            cur.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+            if (!EnumDisplaySettings(d.DeviceName, ENUM_CURRENT_SETTINGS, ref cur)) continue;
+            if (cur.dmPelsWidth <= 0 || cur.dmPelsHeight <= 0) continue;
+            int right = cur.dmPositionX + cur.dmPelsWidth;
+            if (right > maxRight) maxRight = right;
+            if ((d.Id ?? "").IndexOf("HWI0000", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                virtDev = d.DeviceName; virtX = cur.dmPositionX; virtY = cur.dmPositionY;
+            }
+        }
+        if (virtDev != null) { tx = virtX; ty = virtY - glassH; }
+        else { tx = maxRight > 0 ? maxRight : (Screen.PrimaryScreen != null ? Screen.PrimaryScreen.Bounds.Right : 1920); ty = 0; }
+        if (log != null) log("    眼镜屏目标位置: " + tx + "," + ty + (virtDev != null ? "（虚拟屏 HWI0000 正下方，官方助手布局）" : "（最右侧显示器右边）"));
+    }
+
     static void ApplyDisplayMode(Action<string> log, bool move, int resMode)
     {
         // resMode: 0=自适应(自动挑最优)，1=强制 3200x1600@90，2=强制 1920x1080@60
         int wantW = TargetWidth, wantH = TargetHeight, wantHz = TargetHz;
         if (resMode == 2) { wantW = 1920; wantH = 1080; wantHz = 60; }
-        log("    策略: " + (resMode == 0 ? "自适应" : ("强制 " + wantW + "x" + wantH + "@" + wantHz)) +
-            (move ? "  位置 " + TargetX + "," + TargetY : ""));
+        log("    策略: " + (resMode == 0 ? "自适应" : ("强制 " + wantW + "x" + wantH + "@" + wantHz)));
 
         string dev = null;
         foreach (var d in GetDisplays())
@@ -1563,10 +1583,38 @@ internal sealed partial class MainForm : Form
             foreach (var m in all)
                 if (m.dmPelsWidth == wantW && m.dmPelsHeight == wantH) modes.Add(m);
             if (modes.Count == 0)
-            { log("    该显示器未提供 " + wantW + "x" + wantH + " 模式，保持现状。"); return; }
-            best = modes[0];
-            foreach (var m in modes)
-                if (Math.Abs(m.dmDisplayFrequency - wantHz) < Math.Abs(best.dmDisplayFrequency - wantHz)) best = m;
+            {
+                // 本机 AMD 驱动模式表里没有 EDID 的 3200x1600@90/@70（ChangeDisplaySettingsEx 必返 -2，
+                // 官方助手同样失败）。回退到最高分辨率（1920x1080@60 优先），不算错误。
+                var fb = new List<DEVMODE>();
+                foreach (var m in all)
+                    if (m.dmPelsWidth == 1920 && m.dmPelsHeight == 1080) fb.Add(m);
+                if (fb.Count > 0)
+                {
+                    best = fb[0];
+                    foreach (var m in fb)
+                        if (Math.Abs(m.dmDisplayFrequency - 60) < Math.Abs(best.dmDisplayFrequency - 60)) best = m;
+                }
+                else
+                {
+                    best = all[0];
+                    foreach (var m in all)
+                    {
+                        long am = (long)m.dmPelsWidth * m.dmPelsHeight;
+                        long ab = (long)best.dmPelsWidth * best.dmPelsHeight;
+                        if (am > ab || (am == ab && m.dmDisplayFrequency > best.dmDisplayFrequency)) best = m;
+                    }
+                }
+                log("    该显示器未提供 " + wantW + "x" + wantH + " 模式（AMD 驱动未把 EDID 时序放进模式表），回退 " +
+                    best.dmPelsWidth + "x" + best.dmPelsHeight + "@" + best.dmDisplayFrequency +
+                    "（扩展桌面 + SteamVR Headset Window 点亮）");
+            }
+            else
+            {
+                best = modes[0];
+                foreach (var m in modes)
+                    if (Math.Abs(m.dmDisplayFrequency - wantHz) < Math.Abs(best.dmDisplayFrequency - wantHz)) best = m;
+            }
         }
 
         var cur = new DEVMODE();
@@ -1574,7 +1622,9 @@ internal sealed partial class MainForm : Form
         EnumDisplaySettings(dev, ENUM_CURRENT_SETTINGS, ref cur);
         bool modeOk = cur.dmPelsWidth == best.dmPelsWidth && cur.dmPelsHeight == best.dmPelsHeight &&
                       cur.dmDisplayFrequency == best.dmDisplayFrequency;
-        bool posOk = cur.dmPositionX == TargetX && cur.dmPositionY == TargetY;
+        int tx, ty;
+        ComputeGlassPosition(dev, best.dmPelsHeight, out tx, out ty, log);
+        bool posOk = cur.dmPositionX == tx && cur.dmPositionY == ty;
         log("    当前: " + cur.dmPelsWidth + "x" + cur.dmPelsHeight + "@" + cur.dmDisplayFrequency +
             "  位置 " + cur.dmPositionX + "," + cur.dmPositionY);
 
@@ -1593,12 +1643,12 @@ internal sealed partial class MainForm : Form
             var pos = new DEVMODE();
             pos.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
             EnumDisplaySettings(dev, ENUM_CURRENT_SETTINGS, ref pos);
-            pos.dmPositionX = TargetX;
-            pos.dmPositionY = TargetY;
+            pos.dmPositionX = tx;
+            pos.dmPositionY = ty;
             pos.dmFields = DM_POSITION;
             long rc2 = ChangeDisplaySettingsEx(dev, ref pos, IntPtr.Zero, CDS_UPDATEREGISTRY, IntPtr.Zero);
             log(rc2 == DISP_CHANGE_SUCCESSFUL
-                ? "    已移动到 " + TargetX + "," + TargetY
+                ? "    已移动到 " + tx + "," + ty
                 : "    移动失败，返回码 " + rc2 + "（可在显示设置里手动拖动）");
         }
     }

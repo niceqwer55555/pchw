@@ -22,8 +22,6 @@ internal static class Program
     const int TargetWidth = 3200;
     const int TargetHeight = 1600;
     const int TargetHz = 90;
-    const int TargetX = 0;
-    const int TargetY = -1600;
 
     // 运行模块
     const int MODE_3DOF = 0, MODE_6DOF = 1, MODE_CAST = 2;
@@ -509,33 +507,103 @@ internal static class Program
 
     // ---------------- 步骤 3：显示模式 ----------------
 
+    // 官方 HwPCVRAssistant 的显示器布局（CheckDisplaySettings 实测）：
+    //   虚拟屏 HWI0000 在 (vx,vy) 1920x1080 时，把眼镜屏 HWV0003 摆到 (vx, vy-1080) —— 紧贴虚拟屏正下方；
+    //   没有虚拟屏时把眼镜屏放到最右侧显示器右边，避免与主屏/虚拟屏重叠，也避免鼠标滑进 VR 全屏区。
+    // 这样 SteamVR 合成器在扩展桌面模式下创建的 "Headset Window" 恰好完整落在眼镜屏上（实测
+    // 1920x1080 下窗口 rect = 眼镜屏 rect），不需要 3200x1600 也能点亮。
+    static void ComputeGlassPosition(string glassDev, int glassH, out int tx, out int ty)
+    {
+        int maxRight = 0;
+        string virtDev = null;
+        int virtX = 0, virtY = 0;
+        for (int i = 0; ; i++)
+        {
+            var dd = new DISPLAY_DEVICE();
+            dd.cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE));
+            if (!EnumDisplayDevices(null, (uint)i, ref dd, 0)) break;
+            if ((dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) == 0) continue;
+            if (string.Equals(dd.DeviceName, glassDev, StringComparison.OrdinalIgnoreCase)) continue;
+            var cur = new DEVMODE();
+            cur.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+            if (!EnumDisplaySettings(dd.DeviceName, ENUM_CURRENT_SETTINGS, ref cur)) continue;
+            if (cur.dmPelsWidth <= 0 || cur.dmPelsHeight <= 0) continue;
+            int right = cur.dmPositionX + cur.dmPelsWidth;
+            if (right > maxRight) maxRight = right;
+            var dd2 = new DISPLAY_DEVICE();
+            dd2.cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE));
+            if (EnumDisplayDevices(dd.DeviceName, 0, ref dd2, 0) &&
+                (dd2.DeviceID ?? "").IndexOf("HWI0000", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                virtDev = dd.DeviceName; virtX = cur.dmPositionX; virtY = cur.dmPositionY;
+            }
+        }
+        if (virtDev != null) { tx = virtX; ty = virtY - glassH; }
+        else { tx = maxRight; ty = 0; }
+    }
+
     static void ApplyDisplayMode(bool dry, bool move)
     {
-        Console.WriteLine("[3] 设置 VR Glass 显示模式 " + TargetWidth + "x" + TargetHeight + "@" + TargetHz +
-                          "  位置 " + TargetX + "," + TargetY);
         string dev = _glassDevice;
-        if (dev == null) { Console.WriteLine("    无 VR Glass 设备，跳过。"); return; }
+        if (dev == null) { Console.WriteLine("[3] 设置 VR Glass 显示模式：无 VR Glass 设备，跳过。"); return; }
 
-        // 3a. 在可用模式里找 3200x1600 且刷新率最接近 90
-        var modes = new List<DEVMODE>();
+        // 3a. 枚举驱动提供的全部模式；优先 3200x1600@90（原生面板），没有则回退 1920x1080@60。
+        //     本机 AMD 驱动只暴露 1920x1080 及以下（EDID 里 3200x1600@90/@70 在，但未进模式表），
+        //     官方助手 SetVRDisplayResolution 在这台机器上同样会失败，所以回退不是错误。
+        var all = new List<DEVMODE>();
         for (int i = 0; ; i++)
         {
             var m = new DEVMODE();
             m.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
             if (!EnumDisplaySettings(dev, i, ref m)) break;
-            if (m.dmPelsWidth == TargetWidth && m.dmPelsHeight == TargetHeight)
-                modes.Add(m);
+            if (m.dmPelsWidth > 0 && m.dmPelsHeight > 0) all.Add(m);
         }
-        if (modes.Count == 0)
+        if (all.Count == 0) { Console.WriteLine("[3] 设置 VR Glass 显示模式：该显示器未报告任何可用模式，保持现状。"); return; }
+
+        var modes = new List<DEVMODE>();
+        foreach (var m in all)
+            if (m.dmPelsWidth == TargetWidth && m.dmPelsHeight == TargetHeight) modes.Add(m);
+        DEVMODE best = null;
+        if (modes.Count > 0)
         {
-            Console.WriteLine("    该显示器未提供 " + TargetWidth + "x" + TargetHeight + " 模式，保持现状。");
-            _errors++;
-            return;
+            best = modes[0];
+            foreach (var m in modes)
+                if (Math.Abs(m.dmDisplayFrequency - TargetHz) < Math.Abs(best.dmDisplayFrequency - TargetHz))
+                    best = m;
         }
-        DEVMODE best = modes[0];
-        foreach (var m in modes)
-            if (Math.Abs(m.dmDisplayFrequency - TargetHz) < Math.Abs(best.dmDisplayFrequency - TargetHz))
-                best = m;
+        else
+        {
+            var fb = new List<DEVMODE>();
+            foreach (var m in all)
+                if (m.dmPelsWidth == 1920 && m.dmPelsHeight == 1080) fb.Add(m);
+            if (fb.Count == 0)
+            {
+                // 连 1920x1080 都没有：取面积最大的模式里刷新率最高的
+                best = all[0];
+                foreach (var m in all)
+                {
+                    long am = (long)m.dmPelsWidth * m.dmPelsHeight;
+                    long ab = (long)best.dmPelsWidth * best.dmPelsHeight;
+                    if (am > ab || (am == ab && m.dmDisplayFrequency > best.dmDisplayFrequency)) best = m;
+                }
+            }
+            else
+            {
+                best = fb[0];
+                foreach (var m in fb)
+                    if (Math.Abs(m.dmDisplayFrequency - 60) < Math.Abs(best.dmDisplayFrequency - 60))
+                        best = m;
+            }
+            Console.WriteLine("    该显示器未提供 " + TargetWidth + "x" + TargetHeight +
+                              " 模式（AMD 驱动未把 EDID 时序放进模式表），回退 " +
+                              best.dmPelsWidth + "x" + best.dmPelsHeight + "@" + best.dmDisplayFrequency +
+                              "（扩展桌面 + SteamVR Headset Window 点亮）");
+        }
+
+        int tx, ty;
+        ComputeGlassPosition(dev, best.dmPelsHeight, out tx, out ty);
+        Console.WriteLine("[3] 设置 VR Glass 显示模式 " + best.dmPelsWidth + "x" + best.dmPelsHeight + "@" +
+                          best.dmDisplayFrequency + "  位置 " + tx + "," + ty);
 
         // 3b. 当前模式是否已正确
         var cur = new DEVMODE();
@@ -543,7 +611,7 @@ internal static class Program
         EnumDisplaySettings(dev, ENUM_CURRENT_SETTINGS, ref cur);
         bool modeOk = cur.dmPelsWidth == best.dmPelsWidth && cur.dmPelsHeight == best.dmPelsHeight &&
                       cur.dmDisplayFrequency == best.dmDisplayFrequency;
-        bool posOk = cur.dmPositionX == TargetX && cur.dmPositionY == TargetY;
+        bool posOk = cur.dmPositionX == tx && cur.dmPositionY == ty;
         Console.WriteLine("    当前: " + cur.dmPelsWidth + "x" + cur.dmPelsHeight + "@" + cur.dmDisplayFrequency +
                           "  位置 " + cur.dmPositionX + "," + cur.dmPositionY);
 
@@ -553,7 +621,7 @@ internal static class Program
             if (!modeOk)
                 Console.WriteLine("    [演练] 将切换到 " + best.dmPelsWidth + "x" + best.dmPelsHeight + "@" + best.dmDisplayFrequency);
             if (move && !posOk)
-                Console.WriteLine("    [演练] 将把显示器移到 " + TargetX + "," + TargetY);
+                Console.WriteLine("    [演练] 将把显示器移到 " + tx + "," + ty);
             return;
         }
 
@@ -573,12 +641,12 @@ internal static class Program
             var pos = new DEVMODE();
             pos.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
             EnumDisplaySettings(dev, ENUM_CURRENT_SETTINGS, ref pos);
-            pos.dmPositionX = TargetX;
-            pos.dmPositionY = TargetY;
+            pos.dmPositionX = tx;
+            pos.dmPositionY = ty;
             pos.dmFields = DM_POSITION;
             long rc2 = ChangeDisplaySettingsEx(dev, ref pos, IntPtr.Zero, CDS_UPDATEREGISTRY, IntPtr.Zero);
             Console.WriteLine(rc2 == DISP_CHANGE_SUCCESSFUL
-                ? "    已移动到 " + TargetX + "," + TargetY
+                ? "    已移动到 " + tx + "," + ty
                 : "    设置位置失败，返回码 " + rc2 + "（可手动在显示设置里拖动）");
         }
     }
