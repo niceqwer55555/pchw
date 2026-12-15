@@ -227,6 +227,13 @@ internal sealed partial class MainForm
         if (grpCastSettings != null) grpCastSettings.Visible = isCast;
         if (grp6DofSettings != null) grp6DofSettings.Visible = is6;
         if (_grpPeri != null) _grpPeri.Visible = is3;
+        // 游戏库：仅 3DoF / 6DoF 显示（投屏不启动 SteamVR，隐藏）；按当前模式取对应路径并自动读取
+        if (grpGameLibrary != null)
+        {
+            grpGameLibrary.Visible = !isCast;
+            grpGameLibrary.Enabled = !isCast;
+            if (!isCast) SyncGameVrPathFromMode();
+        }
         // SteamVR 组：仅 3DoF 显示（用通用目录）；6DoF 用面板内专用目录、投屏不启动 SteamVR，均隐藏
         if (grpVrRef != null)
         {

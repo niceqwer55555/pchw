@@ -95,7 +95,8 @@ internal sealed partial class MainForm : Form
     // 界面布局按这套逻辑尺寸定义（96 DPI）。运行时按屏幕可用区 + 实际 DPI 等比缩放，
     // 保证 1280x720/1080p 小屏和 125%/150% 高 DPI 下按钮不被裁掉。
     const int DesignClientWidth = 880;
-    const int DesignClientHeight = 1236;
+    // 加高以容纳底部「游戏库」面板（y=1232..1442，3DoF/6DoF 共用）
+    const int DesignClientHeight = 1462;
 
     // 运行模式（三模块，可随意切换；SteamVR 加载项随模式切换）：
     //   0 = 3DoF：NOLO huaweicv1pro 头显 + CF20 手柄 + SteamVR
@@ -599,6 +600,8 @@ internal sealed partial class MainForm : Form
 
         // 三模式专属设置面板（投屏设置 / 6DoF 手柄姿态）：在模式面板下方按模式互斥显示
         BuildModeSettingsPanels();
+        // 游戏库（3DoF / 6DoF 共用）：读取当前模式自定义 SteamVR 下已有的游戏
+        BuildGameLibraryPanel();
 
         // 内置 CF20 控制器：日志进主日志，设备/链接回调封送到 UI 线程
         _ui = this;

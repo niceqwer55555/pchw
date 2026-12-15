@@ -140,6 +140,8 @@ jobs:
           $srcMain = Join-Path $src "VrGlassLauncher.cs"
           $srcPanels = Join-Path $src "VrGlassLauncher.ModePanels.cs"   # 三模式专属设置面板（投屏/6DoF手柄+自定义SteamVR）
           if (-not (Test-Path $srcPanels)) { throw "缺少模式面板源码: $srcPanels" }
+          $srcGameLib = Join-Path $src "VrGlassLauncher.GameLibrary.cs"  # 添加游戏到自定义 SteamVR（vrmanifest 注册）
+          if (-not (Test-Path $srcGameLib)) { throw "缺少游戏库源码: $srcGameLib" }
           $srcOne = Join-Path $src "VrGlassOneClick.cs"
           # 内置 CF20 控制器源码（CF20_WINRT 打开 WinRT 蓝牙层）
           $cf20Sources = @(
@@ -150,7 +152,7 @@ jobs:
           )
 
           # 主启动器（WinForms GUI，32 位），含内置 CF20 蓝牙配对 + 三模式专属设置面板
-          & $csc /nologo /target:winexe /platform:x86 /optimize+ /define:CF20_WINRT /out:$outMain @refs $srcMain $srcPanels @cf20Sources
+          & $csc /nologo /target:winexe /platform:x86 /optimize+ /define:CF20_WINRT /out:$outMain @refs $srcMain $srcPanels $srcGameLib @cf20Sources
           if ($LASTEXITCODE -ne 0) { throw "VrGlassLauncher 编译失败 (exit $LASTEXITCODE)" }
 
           # 命令行一键启动器（控制台，32 位）——保持原样，不含 CF20 蓝牙
@@ -324,7 +326,8 @@ jobs:
             - **3DoF**：NOLO `huaweicv1pro` 头显 + CF20 内置蓝牙双手柄（`driver_cf20vive`，Zig 0.15.2 编译）
             - **6DoF**：逆向华为 PC VR 助手 v11 随包分发的官方 `huaweiVR` 驱动（SLAM 空间定位 + 原生左右手柄）
             - **投屏**：集成 `fkun1754/HwVRGlassLite` 的 `HwVRDesktop` 桌面镜像源码，MinGW-w64 编译，直出眼镜屏不走 SteamVR
-            - **启动器**：`1/VrGlassLauncher.cs` + `VrGlassOneClick.cs`，.NET Framework csc 编译为 32 位 exe
+            - **启动器**：`1/VrGlassLauncher.cs` + `VrGlassLauncher.ModePanels.cs` + `VrGlassLauncher.GameLibrary.cs` + `VrGlassOneClick.cs`，.NET Framework csc 编译为 32 位 exe
+            - **游戏库**：3DoF / 6DoF 面板底部共用，选定自定义 SteamVR 路径后自动读取该 SteamVR `apps\` 下已有游戏；可把任意 VR 游戏 exe 注册为 `local.*.vrmanifest` 写入该 SteamVR 库，从头显侧启动（不启动游戏进程、不影响其他模式）
             - **命令行**：`VrGlassOneClick.exe --mode 3dof|6dof|cast` 直接按模块启动，加载项随模式切换
 
             下载 `VrGlassLite-*.zip`，按包内 `README-安装说明.txt` 覆盖到你的 VrGlassLite 目录即可。
