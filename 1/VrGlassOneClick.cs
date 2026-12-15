@@ -35,7 +35,7 @@ internal static class Program
         "vrserver", "vrmonitor", "vrcompositor", "vrdashboard", "vrwebhelper", "vrstartup",
         "VRGlassCompositor", "virtual_display",
         "NOLO_HOME", "GameVideoFilter", "videoDirect", "CF20-Controller",
-        "HwPCVRAssistant", "HwVRDesktop", "VrGlassOneClick-nolo-holder"
+        "HwPCVRAssistant", "HwVRDesktop", "PCCastScreen", "VrGlassOneClick-nolo-holder"
     };
 
     // NOLO HOME 根目录：优先读配置的 Nolo 字段，再探测常见位置。
@@ -271,6 +271,9 @@ internal static class Program
             return 0;
         }
 
+        // 醒目驱动提醒（不阻断）：未装在高亮提示后照常继续。
+        WarnDriverIfMissing();
+
         // 与参考版 VrGlassLite 的 [0/6] 对齐：先清残留进程与强制安全模式的崩溃标记。
         // 不清这一步，SteamVR 会把刚写好的驱动再次标记 blocked_by_safe_mode。
         if (!opt.DryRun)
@@ -415,6 +418,34 @@ internal static class Program
 
     static bool PnpExists(string like) { return PnpState(like) == 1; }
 
+    // VR Glass 驱动是否已装（虚拟显示驱动系统服务存在即认为已装）：所有模式的地基。
+    // 与 GUI 版 OfficialDriverInstalled 保持一致的服务名集合。
+    static bool CliDriverInstalled()
+    {
+        try
+        {
+            string[] names = { "virtual_display_device", "VirtualDisplayDriver" };
+            foreach (string n in names)
+                if (Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + n) != null)
+                    return true;
+        }
+        catch { }
+        return false;
+    }
+
+    // 醒目驱动提醒（不阻断）：未装时在控制台高亮提示，流程照常继续。
+    static void WarnDriverIfMissing()
+    {
+        if (CliDriverInstalled()) return;
+        string setup = Path.Combine(ExeDir, "pcCastScreen", "DriverSetUp", "DriverSetUp.exe");
+        Console.WriteLine("    ============================================================");
+        Console.WriteLine("    【重要提醒】未安装 VR Glass 驱动（虚拟显示 + IMU USB）！");
+        Console.WriteLine("    3DoF / 6DoF / 投屏 都依赖该驱动，未安装可能导致头显无画面或无法定位。");
+        Console.WriteLine("    请以管理员身份运行: " + setup);
+        Console.WriteLine("    （本次仍按你的选择继续，不再阻断）");
+        Console.WriteLine("    ============================================================");
+    }
+
     // 返回设备状态：0=不存在 1=正常(OK) 2=存在但异常（幽灵/未连接/驱动异常）
     static int PnpState(string like)
     {
@@ -556,6 +587,7 @@ internal static class Program
 
     static void CheckDrivers(int mode)
     {
+        Console.WriteLine("    VR Glass 系统驱动(虚拟显示/IMU): " + (CliDriverInstalled() ? "已安装" : "未安装（所有模式都无法使用，请先运行 pcCastScreen\\DriverSetUp\\DriverSetUp.exe）"));
         string reg = FindVrPathReg();
         if (reg == null) { Console.WriteLine("    未找到 SteamVR（vrpathreg.exe）。"); _errors++; return; }
         Console.WriteLine("    " + reg);
@@ -1011,6 +1043,8 @@ internal static class Program
     static int StartCast(bool dry, bool official)
     {
         if (official) return StartOfficialCast(dry);
+        // 两种投屏互斥：启动自研前先结束官方投屏。
+        if (!dry) StopProcessByName("PCCastScreen");
         string exe = CastExePath;
         if (exe == null) { Console.WriteLine("    未找到 HwVRDesktop.exe（应与启动器同目录）。"); return 1; }
         if (Process.GetProcessesByName("HwVRDesktop").Length > 0)
@@ -1034,6 +1068,8 @@ internal static class Program
     {
         string exe = OfficialCastExePath();
         if (exe == null) { Console.WriteLine("    未找到官方投屏 pcCastScreen\\PCCastScreen.exe；请确认组件已随包解压。"); return 1; }
+        // 两种投屏互斥：启动官方前先结束自研投屏。
+        if (!dry) StopProcessByName("HwVRDesktop");
         if (Process.GetProcessesByName("PCCastScreen").Length > 0)
         {
             Console.WriteLine("    PCCastScreen 已在运行，不重复启动。");
@@ -1450,6 +1486,29 @@ internal static class Program
         }
     }
 
+    // 按名结束单个进程（投屏引擎互斥用）：多轮重试，返回结束数量。
+    static int StopProcessByName(string name)
+    {
+        int killed = 0;
+        for (int round = 0; round < 3; round++)
+        {
+            int n = 0;
+            Process[] ps;
+            try { ps = Process.GetProcessesByName(name); } catch { break; }
+            foreach (Process p in ps)
+            {
+                n++;
+                try { p.Kill(); } catch { }
+                p.Dispose();
+            }
+            killed += n;
+            if (n == 0) break;
+            System.Threading.Thread.Sleep(500);
+        }
+        if (killed > 0) Console.WriteLine("    已结束互斥投屏进程 " + name + "（" + killed + " 个）");
+        return killed;
+    }
+
     // 启动前的全量清理：三种模式拉起过的所有进程都结束，避免跨模式残留干扰。
     // 与 StartSteamVr 内安全模式重试用的 StopSteamVrProcesses 分开：那里只应停 SteamVR，
     // 不能误杀本次刚拉起的 NOLO_HOME / CF20 / 6DoF 助手。
@@ -1712,6 +1771,9 @@ internal static class Program
   --mode 6dof        6DoF：华为官方 huaweiVR 驱动（SLAM + 原生左右手柄）
   --mode cast        投屏：桌面镜像直出眼镜屏（不启动 SteamVR）
                       默认自研 HwVRDesktop；加 --cast-engine official 用官方 PCCastScreen
+
+提醒：所有模式都依赖 VR Glass 系统驱动（虚拟显示 + IMU USB），未装会高亮提醒。
+      若头显无画面/无法定位，请以管理员身份运行 pcCastScreen\DriverSetUp\DriverSetUp.exe 安装。
 
 选项:
   --check            只体检，不改任何东西

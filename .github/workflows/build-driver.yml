@@ -274,6 +274,9 @@ jobs:
           ── 使用方法 ──
           0. 命令行一键启动（可选）：VrGlassOneClick.exe --mode 3dof|6dof|cast （--help 查看全部选项）
           1. 把本包全部文件解压到任意目录（例如 VrGlassLite），无需另外安装 CF20-Controller。
+          1a. 顶部红色「VR Glass 驱动」横幅会提示驱动状态。驱动（虚拟显示 + IMU USB）是所有模式的
+              地基，未装会导致无画面/无法定位；若提示未安装，点横幅「安装 VR Glass 驱动」（管理员权限）。
+              这只是醒目提醒、不阻断启动，但强烈建议先装好再用。
           2. 启动器顶部先选模式；模式切换会即时同步 SteamVR 加载项组合，无需手动改 vrsettings。
           3. [3DoF] CF20 配对：按一下手柄唤醒 → 「扫描手柄」→ 选中 → 选映射手 → 「连接」；
              连过即记住，勾「连接时自动连接已配对手柄」可自动重连；双手柄各配一次。
@@ -285,6 +288,7 @@ jobs:
              官方投屏：面板「投屏引擎」选「官方 PCCastScreen」→ 先点「初始化安装 VR Glass 驱动」
              （管理员权限、装虚拟显示 + IMU USB 驱动）→ 再点「启动投屏」。
              命令行：--mode cast --cast-engine official 用官方投屏。
+             两种投屏互斥：启动一个会自动结束另一个；切到 3DoF/6DoF 也会清理已启动的投屏 exe。
           6. 显示选项可选「自适应」/ 强制 3200x1600@90 / 1920x1080@60，并可把眼镜屏移到主屏右侧。
           7. 加载项随模式 + 启动器生命周期：进入模式启用对应驱动，退出启动器全部禁用。
           8. 3DoF 游戏中准星漂移时按「回正」复位（两只手各自独立回正）。
@@ -337,7 +341,7 @@ jobs:
 
             - **3DoF**：NOLO `huaweicv1pro` 头显 + CF20 内置蓝牙双手柄（`driver_cf20vive`，Zig 0.15.2 编译）
             - **6DoF**：逆向华为 PC VR 助手 v11 随包分发的官方 `huaweiVR` 驱动（SLAM 空间定位 + 原生左右手柄）
-            - **投屏**：两种引擎可在面板内切换——① 自研 `HwVRDesktop` 桌面镜像（MinGW-w64 编译）；② **官方 `PCCastScreen`**（从华为 PC VR 助手 v11 提取的华为原生投屏，含 VR Glass 虚拟显示 + IMU USB 驱动安装器，需先点「初始化安装 VR Glass 驱动」）
+            - **投屏**：两种引擎可在面板内切换——① 自研 `HwVRDesktop` 桌面镜像（MinGW-w64 编译）；② **官方 `PCCastScreen`**（从华为 PC VR 助手 v11 提取的华为原生投屏，含 VR Glass 虚拟显示 + IMU USB 驱动安装器，需先点「初始化安装 VR Glass 驱动」）；两引擎互斥（开一个关另一个），切 3DoF/6DoF 也会清理已启动的投屏 exe
             - **启动器**：`1/VrGlassLauncher.cs` + `VrGlassLauncher.ModePanels.cs` + `VrGlassLauncher.GameLibrary.cs` + `VrGlassLauncher.OfficialCast.cs` + `VrGlassOneClick.cs`，.NET Framework csc 编译为 32 位 exe
             - **游戏库**：3DoF / 6DoF 面板底部共用，选定自定义 SteamVR 路径后自动读取该 SteamVR `apps\` 下已有游戏；可把任意 VR 游戏 exe 注册为 `local.*.vrmanifest` 写入该 SteamVR 库，从头显侧启动（不启动游戏进程、不影响其他模式）
             - **命令行**：`VrGlassOneClick.exe --mode 3dof|6dof|cast` 直接按模块启动；投屏加 `--cast-engine official` 用官方 PCCastScreen

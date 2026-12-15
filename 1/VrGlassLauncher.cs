@@ -260,7 +260,7 @@ internal sealed partial class MainForm : Form
         "vrserver", "vrmonitor", "vrcompositor", "vrdashboard", "vrwebhelper", "vrstartup",
         "VRGlassCompositor", "virtual_display",
         "NOLO_HOME", "GameVideoFilter", "videoDirect", "CF20-Controller",
-        "HwPCVRAssistant", "HwVRDesktop", "VrGlassOneClick-nolo-holder"
+        "HwPCVRAssistant", "HwVRDesktop", "PCCastScreen", "VrGlassOneClick-nolo-holder"
     };
 
     // VR Glass 驱动目录：优先用 exe 同目录随包分发的 driver\huaweicv1pro（约 4MB，免装 NOLO）
@@ -305,6 +305,9 @@ internal sealed partial class MainForm : Form
     static MainForm _ui;
     TextBox txtLog;
     Label lblStatus;
+    // 全局驱动横幅（三模式共用，顶部醒目）：VR Glass 驱动是所有模式的地基，未装则高亮提醒
+    Label lblDriverBanner;
+    Button btnDriverBannerInstall, btnDriverBannerRecheck;
 
     string _glassDevice;
     string _glassName;
@@ -605,6 +608,31 @@ internal sealed partial class MainForm : Form
         BuildModeSettingsPanels();
         // 游戏库（3DoF / 6DoF 共用）：读取当前模式自定义 SteamVR 下已有的游戏
         BuildGameLibraryPanel();
+
+        // --- 全局驱动横幅（所有模式共用）---
+        // VR Glass 驱动是所有模式的地基：未装虚拟显示/IMU USB 驱动，3DoF/6DoF/投屏都无法用。
+        // 把所有已建顶层控件整体下移，腾出顶部空间放醒目横幅；缩放时会被 ScaleControlTree 一并处理。
+        const int bannerShift = 50;
+        foreach (Control c in Controls) c.Top = c.Top + bannerShift;
+        var grpBanner = new GroupBox();
+        grpBanner.Text = "0. VR Glass 驱动（所有模式共用；未装会导致无画面/无法定位，请点击安装）";
+        grpBanner.SetBounds(12, 4, 856, 44);
+        grpBanner.ForeColor = Color.Firebrick;
+        Controls.Add(grpBanner);
+        lblDriverBanner = new Label();
+        lblDriverBanner.Text = "正在检测驱动…";
+        lblDriverBanner.SetBounds(12, 18, 470, 22);
+        grpBanner.Controls.Add(lblDriverBanner);
+        btnDriverBannerInstall = new Button();
+        btnDriverBannerInstall.Text = "安装 VR Glass 驱动";
+        btnDriverBannerInstall.SetBounds(500, 14, 170, 26);
+        btnDriverBannerInstall.Click += delegate { InstallOfficialCastDriver(); };
+        grpBanner.Controls.Add(btnDriverBannerInstall);
+        btnDriverBannerRecheck = new Button();
+        btnDriverBannerRecheck.Text = "重新检测";
+        btnDriverBannerRecheck.SetBounds(680, 14, 100, 26);
+        btnDriverBannerRecheck.Click += delegate { UpdateCastDriverStatus(); };
+        grpBanner.Controls.Add(btnDriverBannerRecheck);
 
         // 内置 CF20 控制器：日志进主日志，设备/链接回调封送到 UI 线程
         _ui = this;
@@ -1106,6 +1134,8 @@ internal sealed partial class MainForm : Form
     void Connect()
     {
         if (_busy) return;
+        // 醒目提醒（不阻断）：VR Glass 驱动未装时在日志与顶部横幅高亮提示，流程照常继续。
+        WarnDriverIfMissing(delegate(string s) { Log(s); });
         if (_glassDevice == null) { MessageBox.Show("未检测到 VR Glass，请检查线缆后刷新设备。", Text); return; }
 
         int mode = CurrentMode();
@@ -1163,6 +1193,9 @@ internal sealed partial class MainForm : Form
             log("管理员权限: " + (IsAdmin() ? "是" : "否"));
             log("SteamVR: " + (vr.Length > 0 ? vr : "(未找到，回落到 steam://)"));
             log("CF20: " + (cf.Length > 0 ? cf : "(未找到)"));
+
+            // 醒目提醒（不阻断）：未装驱动在日志高亮提示，流程照常继续。
+            WarnDriverIfMissing(log);
 
             int resMode = c.SetDisplay ? c.ResMode : -1;
             int err = RunConnectFlow(vr, cf, c.StartCf20, c.Cf20Dual, c.StartSteamVr, c.SetDisplay, c.MoveDisplay, resMode, mode, log);
@@ -2030,6 +2063,8 @@ internal sealed partial class MainForm : Form
             log("[5/6] 投屏引擎：官方 PCCastScreen");
             return StartOfficialCast(log);
         }
+        // 两种投屏互斥：启动自研前先结束官方投屏，避免两个程序同时占用眼镜屏。
+        StopProcessByName("PCCastScreen", log);
         string exe = CastExe;
         if (exe.Length == 0)
         {
@@ -2501,6 +2536,34 @@ internal sealed partial class MainForm : Form
         }
         catch { }
         return false;
+    }
+
+    // 按名结束单个进程（投屏引擎互斥用）：多轮重试 + WMI 兜底，返回实际结束的数量。
+    // 与 CleanupSteamVrProcesses 的区别：只针对一个名字，不改变全局加载项/共享内存。
+    static int StopProcessByName(string name, Action<string> log)
+    {
+        int killed = 0;
+        for (int round = 0; round < 3; round++)
+        {
+            int n = 0;
+            Process[] ps;
+            try { ps = Process.GetProcessesByName(name); } catch { break; }
+            foreach (Process p in ps)
+            {
+                if (IsGhost(p)) { p.Dispose(); continue; }
+                int pid = p.Id;
+                n++;
+                if (round > 0 && log != null) log("    重试结束 " + name + " (PID " + pid + ")");
+                try { p.Kill(); }
+                catch { WmiTerminate(pid); }
+                p.Dispose();
+            }
+            killed += n;
+            if (n == 0) break;
+            Thread.Sleep(600);
+        }
+        if (killed > 0 && log != null) log("    已结束互斥投屏进程 " + name + "（" + killed + " 个）");
+        return killed;
     }
 
     // 崩溃后残留的“空壳”进程：0 线程 0 句柄，Kill 和 WMI 都无效，重启前会一直挂在任务管理器里。
