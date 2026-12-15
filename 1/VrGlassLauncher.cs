@@ -2404,29 +2404,24 @@ internal sealed partial class MainForm : Form
             RegisterDriver(reg, cfDir, false, log);
         }
 
-        // ② 等 SteamVR 加载驱动：轮询 47620 监听者是否变成 vrserver（最多 ~6 秒）。
+        // ② 等 SteamVR 加载驱动：轮询 47620 监听者是否变成 vrserver（最多 ~12 秒）。
+        //    3DoF 下 SteamVR 要先初始化 huaweicv1pro 头显（共享内存 / NVAPI / 显示模式），
+        //    再加载 cf20vive，整体比 6DoF 慢，等待太短会误判成「未加载」。
         string detail;
         if (Cf20DriverLive(out detail)) { log("    [CF20自愈] " + detail); return; }
-        for (int i = 0; i < 6; i++)
+        for (int i = 0; i < 12; i++)
         {
             Thread.Sleep(1000);
             if (Cf20DriverLive(out detail)) { log("    [CF20自愈] " + detail); return; }
         }
 
-        // ③ 登记在却没加载：多半是 SteamVR 启动早于登记、错过了枚举时机，或落在安全模式黑名单。
-        log("    [CF20自愈] " + detail + "，尝试修复：复查登记 + 清安全模式 + 重启 SteamVR");
+        // ③ 仍未加载：只复查一次登记 + 给出提示，绝不自动重启 SteamVR。
+        //    v3.4.2 曾在此自动 Kill 并重启 SteamVR，会掐断刚启动的 huaweicv1pro 头显初始化，
+        //    导致头显图标消失、pose 无效，手柄即便登记也在场景里看不到（回归，已移除）。
+        //    上游的「修复并重启」是用户在面板手动触发，不能放进连接流程自动执行。
         if (reg != null && !IsDriverRegistered(cfDir)) RegisterDriver(reg, cfDir, false, log);
-        CleanSafeModeBlocks(log);
-        RestartSteamVrForCf20(vr, log);
-
-        // ④ 重启后再验证（最多 ~20 秒）。
-        for (int i = 0; i < 20; i++)
-        {
-            Thread.Sleep(1000);
-            if (Cf20DriverLive(out detail)) { log("    [CF20自愈] 重启后 " + detail); return; }
-        }
-        log("    [CF20自愈] 重启后仍未检测到驱动加载。请确认 CF20 面板已选「模拟 Vive」并连上手柄；"
-            + "若 SteamVR 已开，点 CF20 面板的「修复并重启 SteamVR」。");
+        log("    [CF20自愈] " + detail + "。若手柄仍未出现：在 CF20 面板确认已选「模拟 Vive」并连上手柄，"
+            + "待头显图标显示后再点面板的「修复并重启 SteamVR」。");
     }
 
     // 重启 SteamVR 让 vrserver 重新枚举 external_drivers（上游 launch_steamvr(restart=True) 等价）。
