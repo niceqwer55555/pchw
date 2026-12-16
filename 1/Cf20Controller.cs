@@ -107,6 +107,26 @@ internal sealed class Cf20Controller
             int wanted = dual ? 2 : 1;
             int connected = 0;
 
+            // 0) 已连接的手柄直接沿用，绝不重复连接。
+            //    用户常先手动连好两只手柄、面板显示"已连接"，再点启动 3dof；
+            //    启动流程会再次 AutoConnect。若这里不跳过，下面 ConnectAsync 开头的
+            //    Disconnect(false) 会把已连的手先踢掉再重连——重连期间/失败后就停在
+            //    "未连接"，表现为"点启动后手柄很快掉线"。已连的手只需占槽+计入，不再重连。
+            for (int h = 0; h < 2; h++)
+            {
+                // HasLastDev：本会话已连过且未被用户手动断开（手动 Disconnect(true) 会清 _lastDev）。
+                // 即便此刻因休眠 IsConnected=false，也交给 BLE 看门狗统一重连，AutoConnect 不插手，
+                // 避免两者并发对同一设备 ConnectAsync 抢锁。
+                if (_ble[h] != null && _ble[h].HasLastDev)
+                {
+                    used[h] = true;
+                    connected++;
+                    ulong addr = _ble[h].LastAddress;
+                    if (addr != 0) { seen.Add(addr); seen.Add(SwapNumber(addr)); }
+                    _log("自动连接：第 " + (h == Cf20Protocol.HAND_LEFT ? "左" : "右") + " 手已连接，沿用不重连。");
+                }
+            }
+
             // 1) 历史地址直连：不依赖广播，手柄已连接/未广播时最快
             foreach (var addr in known)
             {

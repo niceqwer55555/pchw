@@ -397,6 +397,8 @@ internal sealed class Cf20Ble
     // 供控制器级"唤醒即连"守候判断：本会话是否曾连上过设备（有 lastDev 时由本类看门狗负责重连）。
     internal bool HasLastDev { get { return _lastDev != null; } }
     internal bool IsBusy { get { return _reconnecting != 0; } }
+    // 当前已连接（或本会话记住）设备的蓝牙地址，供自动连接跳过已连手柄、避免重复 ConnectAsync 踢掉重连。
+    internal ulong LastAddress { get { return _lastDev == null ? 0 : _lastDev.BluetoothAddress; } }
 
     internal bool IsConnected { get { return _connected; } }
 }
