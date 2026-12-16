@@ -55,7 +55,11 @@ internal sealed class ViveHandOutput
         bool handActive = active && HandActive;
         _sequence++;
         int flags = handActive ? Cf20Protocol.ACTIVE : 0;
-        if (handActive && (now - _attitudeTime).TotalSeconds <= 0.6) flags |= Cf20Protocol.POSE_VALID;
+        // 手柄连着就持续上报姿态有效：有实时姿态用实时姿态，静置（IMU 暂不上报）时
+        // 沿用最近一次/默认单位姿态。旧逻辑要求"最近 0.6 秒收到姿态包"才置位，
+        // 静置手超时后 POSE_VALID 被清 -> 驱动 make_pose 返回 poseIsValid=false -> 图标变灰。
+        // 未连接的手（handActive=false）仍不置位，驱动不会注册幽灵手柄，自动识别不受影响。
+        if (handActive) flags |= Cf20Protocol.POSE_VALID;
         if (handActive && _touching) flags |= Cf20Protocol.TOUCHING;
         double tx = 0, ty = 0;
         if (handActive && _touching)
