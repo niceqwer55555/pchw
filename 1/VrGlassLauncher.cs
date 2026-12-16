@@ -404,6 +404,7 @@ internal sealed partial class MainForm : Form
     Label _lblModeDesc;
     static string _cf20Exe = "";
     CheckBox chkStartCf20, chkCf20Dual, chkStartSteamVr, chkAutoAddons, chkSetDisplay, chkMove;
+    CheckBox chkCf20AutoReconnect; // 手柄断线后自动重连总开关（持久化到 controllers.json.enabled）
     Button btnConnect, btnCheck, btnExitMode, btnRefresh, btnBrowseVr, btnCf20Now;
     // 内置 CF20 配对面板（纯 C# 蓝牙，已脱离 Python 工具）
     ComboBox cboCf20Devices, cboCf20Hand, cboCf20Mode;
@@ -647,8 +648,18 @@ internal sealed partial class MainForm : Form
         lblCfPairStatus.SetBounds(22, 174, 812, 22);
         grpPeri.Controls.Add(lblCfPairStatus);
 
+        chkCf20AutoReconnect = new CheckBox();
+        chkCf20AutoReconnect.Text = "手柄休眠/断线后自动重连（需手柄按键唤醒）";
+        chkCf20AutoReconnect.Checked = Cf20Settings.ReadAutoConnect();
+        chkCf20AutoReconnect.SetBounds(22, 232, 480, 22);
+        chkCf20AutoReconnect.CheckedChanged += delegate
+        {
+            Cf20Settings.SaveAutoConnect(chkCf20AutoReconnect.Checked);
+        };
+        grpPeri.Controls.Add(chkCf20AutoReconnect);
+
         var lblCfHint2 = new Label();
-        lblCfHint2.Text = "连接一次后手柄会被记住，下次勾「连接时自动连接」即可自动重连。Vive 模式供 SteamVR 双手柄；Xbox/飞鼠/触摸板为附加键鼠模式。漂移时按「回正」复位。";
+        lblCfHint2.Text = "连接一次后手柄会被记住，下次勾「连接时自动连接」即可自动重连；休眠后按一下手柄唤醒即可续连。Vive 模式供 SteamVR 双手柄；Xbox/飞鼠/触摸板为附加键鼠模式。漂移时按「回正」复位。";
         lblCfHint2.ForeColor = Color.DimGray;
         lblCfHint2.SetBounds(22, 198, 812, 32);
         grpPeri.Controls.Add(lblCfHint2);

@@ -150,15 +150,12 @@ internal sealed class XboxOutput
 
     internal void Report(Cf20Protocol.Report r)
     {
-        uint buttons = 0;
-        bool lt = false, rt = false;
-        // 默认映射：扳机→RT、pad→A、back→B、home→View、音量－→↑、音量＋→↓
-        if ((r.buttons & Cf20Protocol.TRIGGER) != 0) rt = true;
-        if ((r.buttons & Cf20Protocol.PAD) != 0) buttons |= 0x2000; // A
-        if ((r.buttons & Cf20Protocol.BACK) != 0) buttons |= 0x4000;  // B
-        if ((r.buttons & Cf20Protocol.HOME) != 0) buttons |= 0x0020;  // View
-        if ((r.buttons & Cf20Protocol.VOLUME_DOWN) != 0) buttons |= 0x0001; // D-pad up
-        if ((r.buttons & Cf20Protocol.VOLUME_UP) != 0) buttons |= 0x0002;   // D-pad down
+        // 与上游 XBOX_BITS + profile.bindings 一致：按键映射由默认配置驱动，
+        // 不再硬编码错位的值（旧版 PAD→0x2000/BACK→0x4000 与上游 A/B 位错开）。
+        var map = Cf20Settings.MappingFor(Cf20Settings.Mode.Xbox);
+        uint buttons = (uint)_profile.ActiveActions(r.buttons, map);
+        bool lt = HasAction(r, "lt", map);
+        bool rt = HasAction(r, "rt", map);
 
         var axes = Cf20Protocol.TouchAxes(r.hasTouch, r.touchX, r.touchY);
         double x = axes[0] * _profile.sensitivity * (_profile.flipH ? -1 : 1);
@@ -168,6 +165,19 @@ internal sealed class XboxOutput
             lx = 0, ly = 0, rx = Axis(x), ry = Axis(y)
         };
         vigem_target_x360_update(_client, _target, rep);
+    }
+
+    // 判断某个动作（尤其是模拟扳机 rt/lt）是否由当前物理按键触发。
+    bool HasAction(Cf20Protocol.Report r, string action, Dictionary<string, int> map)
+    {
+        int bit;
+        if (!map.TryGetValue(action, out bit)) return false;
+        for (int i = 0; i < Cf20Profile.PHYS_MASKS.Length && i < _profile.bindings.Length; i++)
+        {
+            if (!string.Equals(_profile.bindings[i], action, StringComparison.Ordinal)) continue;
+            if ((r.buttons & Cf20Profile.PHYS_MASKS[i]) != 0) return true;
+        }
+        return false;
     }
 
     static short Axis(double v)

@@ -272,8 +272,50 @@ internal static class Cf20Settings
         return list;
     }
 
+    // 自动连接/断线重连总开关（对齐上游 controllers.json 的 enabled）。
+    // 默认 true；用户手动关闭后 Remember 不应把它改回 true。
+    internal static bool ReadAutoConnect()
+    {
+        try
+        {
+            var d = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(HistoryPath)) as Dictionary<string, object>;
+            if (d == null) return true;
+            object e;
+            if (!d.TryGetValue("enabled", out e)) return true;
+            // JSON 数字经 JavaScriptSerializer 反序列化为 int/double，布尔以 bool 表示。
+            if (e is bool) return (bool)e;
+            if (e != null)
+            {
+                bool b;
+                if (bool.TryParse(Convert.ToString(e), out b)) return b;
+                double num;
+                if (double.TryParse(Convert.ToString(e), System.Globalization.NumberStyles.Any,
+                        System.Globalization.CultureInfo.InvariantCulture, out num)) return num != 0;
+            }
+            return true;
+        }
+        catch { return true; } // 文件不存在=首次使用，默认开启
+    }
+
+    internal static void SaveAutoConnect(bool enabled)
+    {
+        try
+        {
+            var known = ReadKnown();
+            string dir = Path.GetDirectoryName(HistoryPath);
+            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            var body = new Dictionary<string, object>();
+            body["enabled"] = enabled;
+            body["addresses"] = known.ToArray();
+            File.WriteAllText(HistoryPath, new JavaScriptSerializer().Serialize(body), new UTF8Encoding(false));
+        }
+        catch { }
+    }
+
     internal static void Remember(string address)
     {
+        // 保留用户是否已关闭自动连接（SaveAutoConnect 写入的值），不要强制改回 true。
+        bool auto = ReadAutoConnect();
         address = (address ?? "").ToUpperInvariant();
         if (address.Length == 0) return;
         var known = ReadKnown();
@@ -291,7 +333,7 @@ internal static class Cf20Settings
             string dir = Path.GetDirectoryName(HistoryPath);
             if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
             var body = new Dictionary<string, object>();
-            body["enabled"] = true;
+            body["enabled"] = auto;
             body["addresses"] = known.ToArray();
             File.WriteAllText(HistoryPath, new JavaScriptSerializer().Serialize(body), new UTF8Encoding(false));
         }
@@ -350,8 +392,16 @@ internal static class Cf20Settings
         }
         else if (mode == Mode.Xbox)
         {
-            m["rt"] = 0x1000; // 由 XboxOutput 单独处理扳机，见其 TryDecodeTrigger
-            m["a"] = 0x2000; m["b"] = 0x4000; m["view"] = 0x0020; m["dpad_up"] = 0x0001; m["dpad_down"] = 0x0002;
+            // 与上游 XBOX_BITS 严格一致：a=0x1000, b=0x2000, x=0x4000, y=0x8000,
+            // view=0x0020, menu=0x0010, dpad_up=0x0001, dpad_down=0x0002。
+            // lt/rt 是模拟扳机，由 XboxOutput 单独填 255，不占按钮位。
+            m["rt"] = 0; m["lt"] = 0;
+            m["a"] = 0x1000; m["b"] = 0x2000; m["x"] = 0x4000; m["y"] = 0x8000;
+            m["lb"] = 0x0100; m["rb"] = 0x0200;
+            m["view"] = 0x0020; m["menu"] = 0x0010;
+            m["l3"] = 0x0040; m["r3"] = 0x0080;
+            m["dpad_up"] = 0x0001; m["dpad_down"] = 0x0002;
+            m["dpad_left"] = 0x0004; m["dpad_right"] = 0x0008;
         }
         else
         {

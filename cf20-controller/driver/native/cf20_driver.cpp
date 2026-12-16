@@ -168,6 +168,10 @@ public:
         ReleaseSRWLockExclusive(&lock_);
     }
 
+    // Device index assigned at Activate; used by the provider to exclude our
+    // own controllers when looking for an alternate HMD pose anchor.
+    uint32_t deviceIndex() const { return index_; }
+
     void EnterStandby() override {}
     void* GetComponent(const char*) override { return nullptr; }
 
@@ -272,6 +276,7 @@ public:
         auto* input = query<vr::IVRDriverInput>(context, vr::IVRDriverInput_Version);
         log_ = query<vr::IVRDriverLog>(context, vr::IVRDriverLog_Version);
         if (!host_ || !props || !input) return vr::VRInitError_Init_InterfaceNotFound;
+        props_ = props;
         for (int hand = 0; hand < HandCount; ++hand)
             controllers_[hand].SetInterfaces(host_, props, input, log_, static_cast<uint8_t>(hand));
 
@@ -321,8 +326,7 @@ public:
         // shared by both hands; only the lateral anchor differs by hand.
         double backX = 0, backZ = 1;
         vr::TrackedDevicePose_t hmd{};
-        host_->GetRawTrackedDevicePoses(0, &hmd, 1);
-        if (hmd.bDeviceIsConnected && hmd.bPoseIsValid) {
+        if (head_pose(hmd)) {
             const auto& m = hmd.mDeviceToAbsoluteTracking.m;
             const double horizontal = m[0][2]*m[0][2] + m[2][2]*m[2][2];
             if (horizontal > 0.001 && horizontal < 1.1) {
@@ -367,6 +371,47 @@ public:
     }
 
 private:
+    // HMD is index 0 by OpenVR standard (k_unTrackedDeviceIndex_Hmd). Read it
+    // first. In some NOLO/huaweicv1pro setups the head pose at index 0 is not
+    // yet valid (or is reported by a non-zero index), so fall back to scanning
+    // all devices for one whose class is HMD and whose raw pose is valid.
+    // Never use one of our own controller poses as the anchor (circular).
+    bool head_pose(vr::TrackedDevicePose_t& out) {
+        if (!host_) return false;
+        host_->GetRawTrackedDevicePoses(0, &out, 1);
+        if (out.bDeviceIsConnected && out.bPoseIsValid) return true;
+
+        vr::TrackedDevicePose_t all[vr::k_unMaxTrackedDeviceCount]{};
+        host_->GetRawTrackedDevicePoses(0, all, vr::k_unMaxTrackedDeviceCount);
+        // Prefer a device explicitly tagged HMD. IVRProperties exposes only
+        // ReadPropertyBatch (GetProperty lives in the removed helper class).
+        if (props_) {
+            for (uint32_t i = 0; i < vr::k_unMaxTrackedDeviceCount; ++i) {
+                if (!all[i].bDeviceIsConnected || !all[i].bPoseIsValid) continue;
+                if (i == controllers_[0].deviceIndex() || i == controllers_[1].deviceIndex()) continue;
+                auto container = props_->TrackedDeviceToPropertyContainer(static_cast<vr::TrackedDeviceIndex_t>(i));
+                int32_t deviceClass = 0;
+                vr::PropertyRead_t read{};
+                read.prop = vr::Prop_DeviceClass_Int32;
+                read.pvBuffer = &deviceClass;
+                read.unBufferSize = sizeof(deviceClass);
+                props_->ReadPropertyBatch(container, &read, 1);
+                if (read.eError == vr::TrackedProp_Success && deviceClass == vr::TrackedDeviceClass_HMD) {
+                    out = all[i];
+                    return true;
+                }
+            }
+        }
+        // Last resort: any valid, connected pose that is not one of ours.
+        for (uint32_t i = 0; i < vr::k_unMaxTrackedDeviceCount; ++i) {
+            if (!all[i].bDeviceIsConnected || !all[i].bPoseIsValid) continue;
+            if (i == controllers_[0].deviceIndex() || i == controllers_[1].deviceIndex()) continue;
+            out = all[i];
+            return true;
+        }
+        return false;
+    }
+
     bool receive(uint64_t now) {
         bool received = false;
         for (int i = 0; i < 64; ++i) {
@@ -410,8 +455,7 @@ private:
         if (!(state.frame.flags & HasPose) || !(lengthSquared > 0.2 && lengthSquared < 2.5)) return pose;
 
         vr::TrackedDevicePose_t hmd{};
-        host_->GetRawTrackedDevicePoses(0, &hmd, 1);
-        if (!hmd.bDeviceIsConnected || !hmd.bPoseIsValid) return pose;
+        if (!head_pose(hmd)) return pose;
         const auto& m = hmd.mDeviceToAbsoluteTracking.m;
         if (!state.aligned || state.recenter != state.frame.recenter) {
             const double cosine = backZ < -1 ? -1 : backZ > 1 ? 1 : backZ;
@@ -442,6 +486,7 @@ private:
     Controller controllers_[HandCount]{};
     HandState hands_[HandCount]{};
     vr::IVRServerDriverHost* host_ = nullptr;
+    vr::IVRProperties* props_ = nullptr;
     vr::IVRDriverLog* log_ = nullptr;
     Socket listener_ = InvalidSocket;
     bool socketsStarted_ = false;

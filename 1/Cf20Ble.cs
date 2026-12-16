@@ -61,6 +61,9 @@ internal sealed class Cf20Ble
 
     void WatchdogTick()
     {
+        // 自动连接/断线重连总开关（对齐上游 controllers.json 的 enabled）。
+        // 用户关闭后停止一切自动重连，但保留已建立的连接不受影响。
+        if (!Cf20Settings.ReadAutoConnect()) return;
         if (_manualDisconnect || _lastDev == null) return;
         bool noData = _lastData == DateTime.MinValue ||
                       (DateTime.UtcNow - _lastData).TotalMilliseconds > DATA_TIMEOUT_MS;
