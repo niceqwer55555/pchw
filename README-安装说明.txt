@@ -1,5 +1,5 @@
 VrGlassLite 启动器（3DoF / 6DoF / 投屏 三模块，可随时切换）
-Tag: v3.4.13
+Tag: v3.4.14
 编译工具链: .NET Framework csc (启动器, x86) / Zig 0.15.2 (驱动, x64 msvc) / MinGW-w64 (投屏, x64)
 
 ── 三个运行模块（启动器顶部「运行模式」切换，SteamVR 加载项随模式自动切换）──
