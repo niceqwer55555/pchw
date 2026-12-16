@@ -654,7 +654,11 @@ internal sealed partial class MainForm : Form
         chkCf20AutoReconnect.SetBounds(22, 232, 480, 22);
         chkCf20AutoReconnect.CheckedChanged += delegate
         {
-            Cf20Settings.SaveAutoConnect(chkCf20AutoReconnect.Checked);
+            bool on = chkCf20AutoReconnect.Checked;
+            Cf20Settings.SaveAutoConnect(on);
+            // 修复3：重新勾选时立即通知运行中的手柄连接实例恢复自动重连/守候，
+            // 不必等重启程序（对齐上游 dispatch("auto", True) 清 suspended）。
+            if (on && _cf20 != null) _cf20.ResumeAutoWatch();
         };
         grpPeri.Controls.Add(chkCf20AutoReconnect);
 

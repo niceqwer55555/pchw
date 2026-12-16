@@ -32,6 +32,19 @@ internal sealed class Cf20Controller
     Cf20Settings.Mode _mode = Cf20Settings.Mode.Vive;
     bool _viveOutputReady;
 
+#if CF20_WINRT
+    // 修复1：对齐上游 check_auto() 的"唤醒即连"后台守候。
+    // AutoConnectAsync 是一次性流程（直连+8秒扫描），手柄当时没开就再也不连；
+    // 上游则持续用 find_device_by_filter(已知地址, 30s) 守候广播，手柄一唤醒就自动连。
+    // 这里用定时器周期性做短扫描（复用 FindCf20Async），发现已唤醒的已知手柄就连接。
+    Timer _presenceTimer;
+    int _presenceBusy;              // 0=空闲 1=正在守候扫描（防重入）
+    bool _presenceActive;           // 停止控制器时关闭守候
+    bool _lastDual = true;          // 记住最近一次单/双手柄选择，供守候分配手别
+    const int PRESENCE_PERIOD_MS = 3000;
+    const int PRESENCE_SCAN_MS = 4000;
+#endif
+
     internal Cf20Controller(LogHandler log, DevicesHandler onDevices, LinkHandler onLink)
     {
         _log = log; _onDevices = onDevices; _onLink = onLink;
@@ -69,6 +82,8 @@ internal sealed class Cf20Controller
     internal void AutoConnect(bool dual)
     {
 #if CF20_WINRT
+        _lastDual = dual;
+        StartPresenceWatch();   // 修复1：一次性连接后仍持续守候手柄唤醒
         AutoConnectAsync(dual);
 #else
         _log("自动连接需要 Windows 版本。");
@@ -151,7 +166,86 @@ internal sealed class Cf20Controller
         catch (Exception e) { _log("自动连接失败：" + e.Message); }
         finally { _autoConnecting = false; }
     }
+
+    // ==== 修复1：唤醒即连的后台守候（对齐上游 ble.py::check_auto）====
+    // 一次性 AutoConnectAsync 结束后手柄若未开，后续唤醒需能自动连接。
+    // 定时器每 3 秒检查：只对"未连接、且本会话未由 BLE 看门狗接管"的手槽做短扫描；
+    // 发现广播中的已知 CF20 就分配手别并连接。BLE 层看门狗仍负责已连过又断开的重连，两者互补。
+    void StartPresenceWatch()
+    {
+        if (!Cf20Settings.ReadAutoConnect()) return; // 总开关关闭则全局不守候
+        if (!_presenceActive)
+        {
+            _presenceActive = true;
+            _presenceTimer = new Timer(delegate { PresenceTick(); }, null, PRESENCE_PERIOD_MS, PRESENCE_PERIOD_MS);
+        }
+    }
+
+    void StopPresenceWatch()
+    {
+        _presenceActive = false;
+        try { if (_presenceTimer != null) { _presenceTimer.Dispose(); _presenceTimer = null; } } catch { }
+    }
+
+    async void PresenceTick()
+    {
+        if (!_presenceActive || !Cf20Settings.ReadAutoConnect()) return;
+        if (_autoConnecting) return; // 一次性连接流程进行中，避免并发抢同一设备
+        if (Interlocked.Exchange(ref _presenceBusy, 1) != 0) return;
+        try
+        {
+            var known = Cf20Settings.ReadKnown();
+            if (known.Count == 0) return; // 无任何历史地址：需用户先手动配对一次（与上游一致）
+
+            var hands = Cf20Settings.ReadHands();
+            var names = Cf20Settings.ReadNames();
+            bool[] used = new bool[2];
+            var needHand = new List<int>();
+            for (int h = 0; h < 2; h++)
+            {
+                // 已连接的手跳过
+                if (_ble[h] != null && _ble[h].IsConnected) { used[h] = true; continue; }
+                // 该手由 BLE 层看门狗接管（曾连过、正在重连）或用户手动断开 → 本守候不重复处理
+                if (_ble[h] != null && (_ble[h].HasLastDev || _ble[h].IsBusy || _ble[h].ManualDisconnect)) continue;
+                needHand.Add(h);
+            }
+            if (needHand.Count == 0) return;
+
+            // 短扫描广播，凑够缺口就提前返回；KnownNumbers 让"已记住但没广播名字"的手也能被发现
+            int want = _lastDual ? needHand.Count : 1;
+            var found = await Cf20Ble.FindCf20Async(want, PRESENCE_SCAN_MS, KnownNumbers(known));
+            foreach (var dev in found)
+            {
+                if (needHand.Count == 0) break;
+                int hand = PickHand(dev.Address, hands, used, _lastDual);
+                if (hand < 0 || !needHand.Contains(hand)) continue;
+                EnsureBle(hand);
+                dev.Name = NameForAddress(dev.Address, names);
+                if (await _ble[hand].ConnectAsync(dev))
+                {
+                    used[hand] = true;
+                    needHand.Remove(hand);
+                    SaveHandAssignment(dev.Address, hand);
+                    Cf20Settings.SaveName(dev.Address, dev.Name);
+                    _log("唤醒即连：已自动连接" + (hand == Cf20Protocol.HAND_LEFT ? "左手" : "右手") + "手柄。");
+                    _onLink(hand, "connected", "手柄已唤醒并自动连接");
+                }
+            }
+        }
+        catch { } // 守候是后台增强，任何异常都不能影响主流程
+        finally { Interlocked.Exchange(ref _presenceBusy, 0); }
+    }
 #endif
+
+    // 自动重连开关被重新勾选时恢复守候（修复3 的控制器侧配合）。
+    // 放在 CF20_WINRT 块外，保证非 WinRT 验证环境也能编译（方法体内再条件编译）。
+    internal void ResumeAutoWatch()
+    {
+#if CF20_WINRT
+        for (int h = 0; h < 2; h++) if (_ble[h] != null) _ble[h].ResumeAutoReconnect();
+        if (Cf20Settings.ReadAutoConnect()) StartPresenceWatch();
+#endif
+    }
 
     // 单手柄模式固定占右手；双手柄模式优先用 hands.json 记住的手别，冲突时换到空闲手
     static int PickHand(string address, Dictionary<string, int> hands, bool[] used, bool dual)
@@ -387,6 +481,9 @@ internal sealed class Cf20Controller
 
     internal void Stop()
     {
+#if CF20_WINRT
+        StopPresenceWatch(); // 修复1：停止"唤醒即连"守候
+#endif
         DisconnectAll();
         CloseOutputs();
     }

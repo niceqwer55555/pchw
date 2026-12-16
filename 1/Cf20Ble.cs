@@ -38,6 +38,24 @@ internal sealed class Cf20Ble
     Timer _watchdog;
     int _reconnecting;               // 0=空闲 1=正在重连（Interlocked 防重入）
     volatile bool _manualDisconnect; // 用户主动断开后不再自动重连
+    volatile bool _validDataSeen;    // 本次连接是否收到过有效数据（对齐上游"仅有效数据才记住设备"）
+
+    // 修复4：WinRT 调用超时保护。蓝牙适配器异常时 FromBluetoothAddressAsync /
+    // GetGattServices 等可能永久挂起，导致看门狗/连接流程卡死。统一用 Task.WhenAny
+    // 设上限，超时抛异常交给调用方 catch 并退避重试。
+    const int OP_TIMEOUT_MS = 12000;
+    static async Task<T> WithTimeout<T>(Task<T> task, string what)
+    {
+        if (await Task.WhenAny(task, Task.Delay(OP_TIMEOUT_MS)).ConfigureAwait(false) != task)
+            throw new TimeoutException(what + "超时（" + (OP_TIMEOUT_MS / 1000) + "秒）");
+        return await task.ConfigureAwait(false);
+    }
+    static async Task WithTimeout(Task task, string what)
+    {
+        if (await Task.WhenAny(task, Task.Delay(OP_TIMEOUT_MS)).ConfigureAwait(false) != task)
+            throw new TimeoutException(what + "超时（" + (OP_TIMEOUT_MS / 1000) + "秒）");
+        await task.ConfigureAwait(false);
+    }
 
     internal Cf20Ble(int hand, DevicesHandler onDevices, LinkHandler onLink, PacketHandler onPacket)
     {
@@ -194,13 +212,13 @@ internal sealed class Cf20Ble
             BluetoothLEDevice device = null;
             if (dev.BluetoothAddress != 0)
             {
-                try { device = await BluetoothLEDevice.FromBluetoothAddressAsync(dev.BluetoothAddress); }
+                try { device = await WithTimeout(BluetoothLEDevice.FromBluetoothAddressAsync(dev.BluetoothAddress), "打开设备"); }
                 catch { device = null; }
             }
             // 兼容旧版保存的反序地址：按反序再试一次
             if (device == null && dev.BluetoothAddress != 0)
             {
-                try { device = await BluetoothLEDevice.FromBluetoothAddressAsync(SwapAddress(dev.BluetoothAddress)); }
+                try { device = await WithTimeout(BluetoothLEDevice.FromBluetoothAddressAsync(SwapAddress(dev.BluetoothAddress)), "打开设备(反序)"); }
                 catch { device = null; }
             }
             if (device == null) throw new Exception("无法打开设备，请确认手柄已唤醒并已配对。");
@@ -209,16 +227,17 @@ internal sealed class Cf20Ble
             dev.BluetoothAddress = device.BluetoothAddress;
             dev.Address = FormatAddress(device.BluetoothAddress);
             if (!string.IsNullOrEmpty(device.Name)) dev.Name = device.Name;
-            var svcs = await _device.GetGattServicesForUuidAsync(Guid.Parse(Cf20Protocol.SERVICE));
+            var svcs = await WithTimeout(_device.GetGattServicesForUuidAsync(Guid.Parse(Cf20Protocol.SERVICE)), "读取服务");
             if (svcs.Status != GattCommunicationStatus.Success || svcs.Services.Count == 0)
                 throw new Exception("设备没有 CF20 服务，请确认选中的是正确的手柄。");
-            var chars = await svcs.Services[0].GetCharacteristicsForUuidAsync(Guid.Parse(Cf20Protocol.NOTIFY));
+            var chars = await WithTimeout(svcs.Services[0].GetCharacteristicsForUuidAsync(Guid.Parse(Cf20Protocol.NOTIFY)), "读取输入特征");
             if (chars.Status != GattCommunicationStatus.Success || chars.Characteristics.Count == 0)
                 throw new Exception("设备没有 CF20 输入特征。");
             _notify = chars.Characteristics[0];
             _notify.ValueChanged += OnValueChanged;
-            var st = await _notify.WriteClientCharacteristicConfigurationDescriptorAsync(
-                GattClientCharacteristicConfigurationDescriptorValue.Notify);
+            var st = await WithTimeout(
+                _notify.WriteClientCharacteristicConfigurationDescriptorAsync(
+                    GattClientCharacteristicConfigurationDescriptorValue.Notify), "订阅输入特征");
             if (st != GattCommunicationStatus.Success) throw new Exception("订阅输入特征失败：" + st);
             _device.ConnectionStatusChanged += new TypedEventHandler<BluetoothLEDevice, object>(
                 delegate(BluetoothLEDevice sender, object args)
@@ -237,8 +256,11 @@ internal sealed class Cf20Ble
             _manualDisconnect = false;
             _lastDev = dev;              // 记住这只手连的设备，供断线自动重连
             _lastData = DateTime.UtcNow; // 连接成功先给一个时间窗，避免握手期被判超时
+            _validDataSeen = false;      // 修复2：等收到有效数据才写入历史地址
             StartWatchdog();
-            Cf20Settings.Remember(dev.Address);
+            // 修复2（对齐上游 packet()）：连接成功不再立即 Remember。
+            // 上游只有 decode() 成功的有效数据包才把地址存进 controllers.json，
+            // 避免把「名字像 CF20 但不是手柄」的设备记进去反复尝试。见 OnValueChanged。
             if (!string.IsNullOrEmpty(dev.Name) && dev.Name != "未命名 BLE 设备" && dev.Name != "已配对 CF20")
                 Cf20Settings.SaveName(dev.Address, dev.Name);
             _onLink("connected", "蓝牙已连接，等待 CF20 数据（按一下手柄唤醒）");
@@ -330,6 +352,20 @@ internal sealed class Cf20Ble
             var reader = DataReader.FromBuffer(args.CharacteristicValue);
             byte[] data = new byte[reader.UnconsumedBufferLength];
             reader.ReadBytes(data);
+            // 修复2（对齐上游 ble.py::packet）：只有收到「有效数据」才把设备写进历史。
+            // 上游 decode() 要求 len==20 且 packet[0]&0xC0==0xC0；本地用 TryDecode 等价判断。
+            // 这样名字像 CF20 却发无效数据的设备不会被记住，不会污染自动连接地址列表。
+            if (!_validDataSeen)
+            {
+                Cf20Protocol.Report report;
+                if (Cf20Protocol.TryDecode(data, out report))
+                {
+                    _validDataSeen = true;
+                    if (_lastDev != null) Cf20Settings.Remember(_lastDev.Address);
+                    if (!string.IsNullOrEmpty(_lastDev.Name) && _lastDev.Name != "未命名 BLE 设备" && _lastDev.Name != "已配对 CF20")
+                        Cf20Settings.SaveName(_lastDev.Address, _lastDev.Name);
+                }
+            }
             _onPacket(data);
         }
         catch { }
@@ -343,6 +379,24 @@ internal sealed class Cf20Ble
         try { if (_device != null) { _device.Dispose(); _device = null; } } catch { }
         _connected = false;
     }
+
+    // 修复3（对齐上游 dispatch("auto", True)）：用户重新勾选「自动重连」后，
+    // 清除手动断开标志，让看门狗恢复工作。若之前有记住的设备则立即触发一次重连探测。
+    internal void ResumeAutoReconnect()
+    {
+        if (!Cf20Settings.ReadAutoConnect()) return; // 总开关仍关闭时不恢复
+        _manualDisconnect = false;
+        if (_lastDev != null)
+        {
+            _lastData = DateTime.MinValue; // 迫使看门狗下一拍判定为需要重连
+            StartWatchdog();
+        }
+    }
+
+    internal bool ManualDisconnect { get { return _manualDisconnect; } }
+    // 供控制器级"唤醒即连"守候判断：本会话是否曾连上过设备（有 lastDev 时由本类看门狗负责重连）。
+    internal bool HasLastDev { get { return _lastDev != null; } }
+    internal bool IsBusy { get { return _reconnecting != 0; } }
 
     internal bool IsConnected { get { return _connected; } }
 }
