@@ -460,7 +460,13 @@ internal sealed class Cf20Controller
                 if ((now - lastTick).TotalMilliseconds >= 90)
                 {
                     lastTick = now;
-                    foreach (var v in _vive) if (v != null) v.Tick(now);
+                    // 每只手独立加保护：任一手的 Tick 异常都不能中断循环、更不能杀死 Rx 线程，
+                    // 否则另一只手从此不再被 Tick（表现为"只有一只手亮/发帧"）。
+                    for (int h = 0; h < 2; h++)
+                    {
+                        try { if (_vive[h] != null) _vive[h].Tick(now); }
+                        catch (Exception e) { _log("Vive Tick 异常(手" + h + ")：" + e.Message); }
+                    }
                 }
             }
         });
