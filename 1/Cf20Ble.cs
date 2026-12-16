@@ -212,13 +212,13 @@ internal sealed class Cf20Ble
             BluetoothLEDevice device = null;
             if (dev.BluetoothAddress != 0)
             {
-                try { device = await WithTimeout(BluetoothLEDevice.FromBluetoothAddressAsync(dev.BluetoothAddress), "打开设备"); }
+                try { device = await WithTimeout(BluetoothLEDevice.FromBluetoothAddressAsync(dev.BluetoothAddress).AsTask(), "打开设备"); }
                 catch { device = null; }
             }
             // 兼容旧版保存的反序地址：按反序再试一次
             if (device == null && dev.BluetoothAddress != 0)
             {
-                try { device = await WithTimeout(BluetoothLEDevice.FromBluetoothAddressAsync(SwapAddress(dev.BluetoothAddress)), "打开设备(反序)"); }
+                try { device = await WithTimeout(BluetoothLEDevice.FromBluetoothAddressAsync(SwapAddress(dev.BluetoothAddress)).AsTask(), "打开设备(反序)"); }
                 catch { device = null; }
             }
             if (device == null) throw new Exception("无法打开设备，请确认手柄已唤醒并已配对。");
@@ -227,17 +227,17 @@ internal sealed class Cf20Ble
             dev.BluetoothAddress = device.BluetoothAddress;
             dev.Address = FormatAddress(device.BluetoothAddress);
             if (!string.IsNullOrEmpty(device.Name)) dev.Name = device.Name;
-            var svcs = await WithTimeout(_device.GetGattServicesForUuidAsync(Guid.Parse(Cf20Protocol.SERVICE)), "读取服务");
+            var svcs = await WithTimeout(_device.GetGattServicesForUuidAsync(Guid.Parse(Cf20Protocol.SERVICE)).AsTask(), "读取服务");
             if (svcs.Status != GattCommunicationStatus.Success || svcs.Services.Count == 0)
                 throw new Exception("设备没有 CF20 服务，请确认选中的是正确的手柄。");
-            var chars = await WithTimeout(svcs.Services[0].GetCharacteristicsForUuidAsync(Guid.Parse(Cf20Protocol.NOTIFY)), "读取输入特征");
+            var chars = await WithTimeout(svcs.Services[0].GetCharacteristicsForUuidAsync(Guid.Parse(Cf20Protocol.NOTIFY)).AsTask(), "读取输入特征");
             if (chars.Status != GattCommunicationStatus.Success || chars.Characteristics.Count == 0)
                 throw new Exception("设备没有 CF20 输入特征。");
             _notify = chars.Characteristics[0];
             _notify.ValueChanged += OnValueChanged;
             var st = await WithTimeout(
                 _notify.WriteClientCharacteristicConfigurationDescriptorAsync(
-                    GattClientCharacteristicConfigurationDescriptorValue.Notify), "订阅输入特征");
+                    GattClientCharacteristicConfigurationDescriptorValue.Notify).AsTask(), "订阅输入特征");
             if (st != GattCommunicationStatus.Success) throw new Exception("订阅输入特征失败：" + st);
             _device.ConnectionStatusChanged += new TypedEventHandler<BluetoothLEDevice, object>(
                 delegate(BluetoothLEDevice sender, object args)
