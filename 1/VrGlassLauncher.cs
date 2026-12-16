@@ -686,7 +686,7 @@ internal sealed partial class MainForm : Form
         cboResMode.Items.Add("自适应（自动挑最优模式）");
         cboResMode.Items.Add("强制 3200x1600@90");
         cboResMode.Items.Add("强制 1920x1080@60");
-        cboResMode.SelectedIndex = 0;
+        cboResMode.SelectedIndex = 1; // 默认强制 3200x1600@90（原生面板最佳模式）
         cboResMode.SetBounds(212, 21, 300, 24);
         grpOpt.Controls.Add(cboResMode);
 
@@ -1089,6 +1089,8 @@ internal sealed partial class MainForm : Form
             AutoManageAddons = true;
             SetDisplay = true;
             MoveDisplay = true;
+            // 默认强制 3200x1600@90（原生面板）；旧配置未显式选择过时按默认升级，见 ReadConfig
+            ResMode = 1;
             StandingHeight = 1.70;
         }
         public string SteamVr { get; set; }
@@ -1111,8 +1113,10 @@ internal sealed partial class MainForm : Form
         public bool AutoManageAddons { get; set; }
         public bool SetDisplay { get; set; }
         public bool MoveDisplay { get; set; }
-        // 分辨率策略：0=自适应(自动挑最优)、1=强制 3200x1600@90、2=强制 1920x1080@60
+        // 分辨率策略：0=自适应(自动挑最优)、1=强制 3200x1600@90(默认)、2=强制 1920x1080@60
         public int ResMode { get; set; }
+        // 配置版本：2 起区分「旧的默认 ResMode=0」与「用户显式选择自适应」
+        public int ConfigVersion { get; set; }
         // 运行模式（三模块）：0=3DoF(NOLO头显+CF20) 1=6DoF(华为官方驱动+原生手柄) 2=投屏(桌面镜像)
         public int Mode { get; set; }
         // 投屏引擎：0=自研 HwVRDesktop（默认），1=官方 PCCastScreen（华为原生投屏，需先装驱动）
@@ -1159,7 +1163,17 @@ internal sealed partial class MainForm : Form
             {
                 var ser = new JavaScriptSerializer();
                 var c = ser.Deserialize<Config>(File.ReadAllText(ConfigPath));
-                if (c != null) _cfg = c;
+                if (c != null)
+                {
+                    // 旧版默认 ResMode=0(自适应) 会随存盘写进配置；升级到 v2 时改为新默认
+                    // 「强制 3200x1600@90」，用户之后显式选自适应会带 ConfigVersion=2 保留。
+                    if (c.ConfigVersion < 2)
+                    {
+                        if (c.ResMode == 0) c.ResMode = 1;
+                        c.ConfigVersion = 2;
+                    }
+                    _cfg = c;
+                }
             }
         }
         catch { }
@@ -1184,7 +1198,7 @@ internal sealed partial class MainForm : Form
         chkAutoAddons.Checked = c.AutoManageAddons;
         chkSetDisplay.Checked = c.SetDisplay;
         chkMove.Checked = c.MoveDisplay;
-        cboResMode.SelectedIndex = (c.ResMode >= 0 && c.ResMode < cboResMode.Items.Count) ? c.ResMode : 0;
+        cboResMode.SelectedIndex = (c.ResMode >= 0 && c.ResMode < cboResMode.Items.Count) ? c.ResMode : 1;
         if (rbCastOfficial != null)
         {
             rbCastOfficial.Checked = c.CastEngine == 1;
@@ -1211,7 +1225,8 @@ internal sealed partial class MainForm : Form
             c.AutoManageAddons = chkAutoAddons.Checked;
             c.SetDisplay = chkSetDisplay.Checked;
             c.MoveDisplay = chkMove.Checked;
-            c.ResMode = cboResMode.SelectedIndex >= 0 ? cboResMode.SelectedIndex : 0;
+            c.ResMode = cboResMode.SelectedIndex >= 0 ? cboResMode.SelectedIndex : 1;
+            c.ConfigVersion = 2;
             c.Mode = CurrentMode();
             c.CastEngine = (rbCastOfficial != null && rbCastOfficial.Checked) ? 1 : 0;
 
@@ -1329,7 +1344,7 @@ internal sealed partial class MainForm : Form
         bool doVr = chkStartSteamVr.Checked;
         bool doDisp = chkSetDisplay.Checked;
         bool doMove = chkMove.Checked;
-        int resMode = chkSetDisplay.Checked ? (cboResMode.SelectedIndex >= 0 ? cboResMode.SelectedIndex : 0) : -1;
+        int resMode = chkSetDisplay.Checked ? (cboResMode.SelectedIndex >= 0 ? cboResMode.SelectedIndex : 1) : -1;
 
         SaveConfig();
         SetBusy(true);

@@ -1,8 +1,13 @@
 // VrGlassLauncher.GameLibrary.cs
 // 「添加游戏 / 游戏库」功能：服务于 3DoF 与 6DoF 两个模式的自定义 SteamVR。
-// 参考 niceqwer55555/HuaweiVRGlass-ALVR 的 game_library.rs / openvrpaths.rs：
-//   · 选定 SteamVR 路径且该路径存在时，自动扫描 <SteamVR>\apps\*.vrmanifest，列出该 SteamVR 已有的游戏
-//   · 添加游戏 = 写一个 SteamVR 官方布局的 local.<slug>.vrmanifest 到 apps\ 并登记 openvrpaths.vrpath
+// 参考 niceqwer55555/HuaweiVRGlass-ALVR 的 game_library.rs / openvrpaths.rs（对齐其最新修复）：
+//   · 选定 SteamVR 路径且该路径存在时，自动读取已有游戏：<SteamVR>\apps、启动器 exe 同目录 vrapps\、
+//     以及 openvrpaths.vrpath 的 apps 数组里登记的 local.* 清单
+//   · 添加游戏 = 在启动器 exe 同目录 vrapps\ 写官方布局 local.<slug>.vrmanifest（随启动器走，
+//     不随 SteamVR 目录切换丢失），保证 openvrpaths.vrpath 的 runtime[0] 指向所选 SteamVR 并清理
+//     失效/重复条目、保证 apps 数组存在，再把清单登记进 apps；SteamVR 运行时用该 SteamVR 自带的
+//     vrcmd.exe --appmanifest 实时注册
+//   · 路径规范化去掉 Windows \\?\ 长路径前缀（写进 manifest 会让游戏手柄输入全部失效）
 //   · 游戏在该 SteamVR 的头显库里出现，从头显侧启动
 // 边界：不启动游戏进程、不清理其他模式启动的 exe、不切换模式。
 // 语法保持 C# 5（与 .NET Framework 4.0 csc 兼容）。
@@ -83,6 +88,56 @@ internal sealed partial class MainForm
         return Path.Combine(runtimeRoot.Trim().TrimEnd('\\', '/'), "apps");
     }
 
+    // 去掉 Windows verbatim 长路径前缀（\\?\ 设备路径），如 \\?\C:\Games\a.exe -> C:\Games\a.exe，
+    // UNC 形式还原为 \\server\share。与 ALVR strip_verbatim_prefix 一致：这类前缀写进
+    // vrmanifest 后，Unity/SteamVR 会拼出畸形的 action manifest 路径，SetActionManifestPath
+    // 返回 4 → 手柄动作全部失效。
+    static string StripVerbatimPrefix(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return path;
+        if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+            return @"\\" + path.Substring(8);
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal))
+            return path.Substring(4);
+        return path;
+    }
+
+    static string AbsolutePathNoVerbatim(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return "";
+        string p = StripVerbatimPrefix(path.Trim().Trim('"'));
+        try { p = Path.GetFullPath(p); } catch { }
+        return StripVerbatimPrefix(p);
+    }
+
+    // 新清单目录：启动器 exe 同目录 vrapps\（对齐 ALVR，清单随启动器走、不随 SteamVR 目录变化丢失）；
+    // exe 目录不可写时退回 LOCALAPPDATA\VrGlassLauncher\vrapps。
+    static string GameManifestDir(bool create)
+    {
+        string exeDir = Path.GetDirectoryName(Application.ExecutablePath) ?? "";
+        if (!string.IsNullOrEmpty(exeDir))
+        {
+            string dir = Path.Combine(exeDir, "vrapps");
+            if (create)
+            {
+                try
+                {
+                    Directory.CreateDirectory(dir);
+                    string probe = Path.Combine(dir, ".wrtest");
+                    File.WriteAllText(probe, "1");
+                    File.Delete(probe);
+                    return dir;
+                }
+                catch { }
+            }
+            else if (Directory.Exists(dir)) return dir;
+        }
+        string fb = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                 @"VrGlassLauncher\vrapps");
+        if (create) Directory.CreateDirectory(fb);
+        return fb;
+    }
+
     // ================= 扫描该 SteamVR 已有的游戏 =================
 
     // 解析单个 vrmanifest：只认 source=external + app_key 以 local. 开头的是我们/ALVR 加的游戏
@@ -138,7 +193,32 @@ internal sealed partial class MainForm
         return null;
     }
 
-    // 只要路径存在就直接读取；路径无效则清空并给出提示
+    void AddGameManifestFile(string f, HashSet<string> seen)
+    {
+        try
+        {
+            string full = Path.GetFullPath(f);
+            if (!seen.Add(full)) return;
+            string text = File.ReadAllText(full);
+            LocalGame g = GameFromManifest(text, full);
+            if (g != null) _gameGames.Add(g);
+        }
+        catch { }
+    }
+
+    void ScanGameManifestDir(string dir, HashSet<string> seen)
+    {
+        try
+        {
+            foreach (string f in Directory.GetFiles(dir, "*.vrmanifest"))
+                AddGameManifestFile(f, seen);
+        }
+        catch { }
+    }
+
+    // 只要路径存在就直接读取；路径无效则清空并给出提示。
+    // 来源：① 该 SteamVR\apps；② 启动器 vrapps\（新版写入位置，切换 SteamVR 目录也不丢）；
+    // ③ openvrpaths.vrpath apps 数组登记的清单（兼容旧版 / ALVR dashboard 注册的游戏）。
     void RefreshGameLibrary()
     {
         _gameGames.Clear();
@@ -151,25 +231,26 @@ internal sealed partial class MainForm
             return;
         }
 
-        string appsDir = SteamVrAppsDir(vr);
-        if (!Directory.Exists(appsDir))
-        {
-            SetGameStatus("路径有效，但该 SteamVR 下没有 apps\\ 目录，暂无游戏。", false);
-            return;
-        }
-
         try
         {
-            foreach (string f in Directory.GetFiles(appsDir, "*.vrmanifest"))
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string appsDir = SteamVrAppsDir(vr);
+            if (Directory.Exists(appsDir)) ScanGameManifestDir(appsDir, seen);
+
+            string ownDir = GameManifestDir(false);
+            if (!string.IsNullOrEmpty(ownDir) && Directory.Exists(ownDir)) ScanGameManifestDir(ownDir, seen);
+
+            foreach (string mf in ReadRegisteredApps(LoadOpenVrPaths()))
             {
-                string text = File.ReadAllText(f);
-                LocalGame g = GameFromManifest(text, f);
-                if (g != null) _gameGames.Add(g);
+                string p = mf.Trim().Trim('"');
+                if (p.Length == 0 || !p.EndsWith(".vrmanifest", StringComparison.OrdinalIgnoreCase)) continue;
+                if (File.Exists(p)) AddGameManifestFile(p, seen);
             }
+
             _gameGames.Sort(delegate(LocalGame a, LocalGame b) { return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase); });
             foreach (LocalGame g in _gameGames)
                 lstGames.Items.Add(g.Name + "   —   " + g.Exe);
-            SetGameStatus("已从该 SteamVR 读取 " + _gameGames.Count + " 个游戏（来源：" + appsDir + "）。", false);
+            SetGameStatus("已读取 " + _gameGames.Count + " 个游戏（来源：该 SteamVR 的 apps\\、启动器 vrapps\\ 及 openvrpaths 登记）。", false);
         }
         catch (Exception e)
         {
@@ -201,14 +282,15 @@ internal sealed partial class MainForm
         return sb.ToString();
     }
 
-    static string WriteGameManifest(string runtimeRoot, string name, string exe, string args)
+    // 清单写到启动器 exe 同目录 vrapps\（对齐 ALVR），路径全部绝对化并去掉 \\?\ 前缀。
+    static string WriteGameManifest(string name, string exe, string args)
     {
-        string appsDir = SteamVrAppsDir(runtimeRoot);
-        if (appsDir.Length == 0) throw new Exception("SteamVR 目录为空");
+        string appsDir = GameManifestDir(true);
         Directory.CreateDirectory(appsDir);
 
-        string exeFull = Path.GetFullPath(exe.Trim().Trim('"'));
-        string workDir = Path.GetDirectoryName(exeFull);
+        string exeFull = AbsolutePathNoVerbatim(exe);
+        if (exeFull.Length == 0) throw new Exception("游戏程序路径为空");
+        string workDir = StripVerbatimPrefix(Path.GetDirectoryName(exeFull) ?? "");
         if (string.IsNullOrEmpty(workDir)) workDir = exeFull;
 
         string appKey = "local." + GameSlug(name);
@@ -282,6 +364,91 @@ internal sealed partial class MainForm
         File.WriteAllText(file, new JavaScriptSerializer().Serialize(doc), new UTF8Encoding(false));
     }
 
+    static List<string> ReadPathList(Dictionary<string, object> doc, string key)
+    {
+        var result = new List<string>();
+        object obj;
+        if (doc == null || !doc.TryGetValue(key, out obj) || obj == null || obj is string) return result;
+        IEnumerable arr = obj as IEnumerable;
+        if (arr == null) return result;
+        foreach (object o in arr)
+        {
+            if (o == null) continue;
+            string s = StripVerbatimPrefix((o as string ?? o.ToString()).Trim().Trim('"'));
+            if (s.Length > 0) result.Add(s);
+        }
+        return result;
+    }
+
+    // 过滤磁盘上已不存在的条目（卸载/复制残留会令 SteamVR 回退到坏配置）并按大小写不敏感去重
+    static List<string> RetainExistingUnique(List<string> paths, string exclude)
+    {
+        var kept = new List<string>();
+        foreach (string raw in paths)
+        {
+            string p = StripVerbatimPrefix(raw);
+            if (p.Length == 0) continue;
+            bool exists = false;
+            try { exists = Directory.Exists(p) || File.Exists(p); } catch { }
+            if (!exists) continue;
+            if (!string.IsNullOrEmpty(exclude) &&
+                string.Equals(p.TrimEnd('\\', '/'), exclude.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase)) continue;
+            bool dup = false;
+            foreach (string k in kept)
+                if (string.Equals(k, p, StringComparison.OrdinalIgnoreCase)) { dup = true; break; }
+            if (!dup) kept.Add(p);
+        }
+        return kept;
+    }
+
+    // 对齐 ALVR ensure_openvr_paths_file：
+    //  · 文件缺失：创建独立运行骨架（config/log 指向该 SteamVR 目录并建目录）
+    //  · 已存在：runtime[0] 设为所选 SteamVR，清理失效/重复的 runtime 与 external_drivers，保留其它字段
+    //  · 始终保证 apps 数组存在（Steam 重写 openvrpaths 时可能丢掉 apps）
+    static void EnsureOpenVrPaths(string runtimeRoot)
+    {
+        string root = AbsolutePathNoVerbatim(runtimeRoot).TrimEnd('\\', '/');
+        if (root.Length == 0) return;
+        string file = OpenVrPathsFile();
+        Dictionary<string, object> doc = null;
+        bool fresh = false;
+        try
+        {
+            if (File.Exists(file))
+                doc = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(file)) as Dictionary<string, object>;
+        }
+        catch { doc = null; }
+        if (doc == null)
+        {
+            fresh = true;
+            doc = new Dictionary<string, object>();
+            doc["jsonid"] = "vrpathreg";
+            doc["version"] = 1;
+        }
+
+        var runtimes = RetainExistingUnique(ReadPathList(doc, "runtime"), root);
+        runtimes.Insert(0, root);
+        doc["runtime"] = runtimes.ToArray();
+
+        var drivers = RetainExistingUnique(ReadPathList(doc, "external_drivers"), null);
+        doc["external_drivers"] = drivers.ToArray();
+
+        if (fresh)
+        {
+            string cfg = Path.Combine(root, "config");
+            string logDir = Path.Combine(root, "logs");
+            try { Directory.CreateDirectory(cfg); Directory.CreateDirectory(logDir); } catch { }
+            doc["config"] = new string[] { cfg };
+            doc["log"] = new string[] { logDir };
+        }
+
+        object appsObj;
+        if (!doc.TryGetValue("apps", out appsObj) || appsObj == null || appsObj is string || !(appsObj is IEnumerable))
+            doc["apps"] = new string[0];
+
+        SaveOpenVrPaths(doc);
+    }
+
     static bool RegisterAppInOpenVrPaths(string manifest)
     {
         var doc = LoadOpenVrPaths();
@@ -338,10 +505,9 @@ internal sealed partial class MainForm
         {
             var psi = new ProcessStartInfo(vrcmd, "--appmanifest \"" + manifest + "\"");
             psi.UseShellExecute = false; psi.CreateNoWindow = true;
-            psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
+            // 不重定向输出：顺序 ReadToEnd 在子进程挂起时会死锁，且 vrcmd 输出对用户无意义
             using (var p = Process.Start(psi))
             {
-                p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd();
                 if (!p.WaitForExit(15000)) { try { p.Kill(); } catch { } return false; }
                 return p.ExitCode == 0;
             }
@@ -382,17 +548,25 @@ internal sealed partial class MainForm
                 return;
             }
 
-            string manifest = WriteGameManifest(vr, name, exe, args);
+            // 对齐 ALVR register_game：先修好 openvrpaths（runtime[0]=所选 SteamVR、apps 数组存在），
+            // 再写清单并登记，最后在 SteamVR 运行时用它自己的 vrcmd 实时注册。
+            EnsureOpenVrPaths(vr);
+            string manifest = WriteGameManifest(name, exe, args);
             RegisterAppInOpenVrPaths(manifest);
-            bool live = SteamVrRunning() && LiveRegisterWithVrCmd(vr, manifest);
+            bool running = SteamVrRunning();
+            bool live = running && LiveRegisterWithVrCmd(vr, manifest);
 
             if (txtGameName != null) txtGameName.Text = "";
             if (txtGameExe != null) txtGameExe.Text = "";
             if (txtGameArgs != null) txtGameArgs.Text = "";
             // 重新读取，新加的游戏立即出现在列表里
             RefreshGameLibrary();
-            SetGameStatus("已添加「" + name + "」" + (live ? "（已实时注册，头显 SteamVR 库可见）" : "（重启 SteamVR 后可见）"), false);
-            Log("[添加游戏] 已添加「" + name + "」到 " + vr);
+            string note;
+            if (live) note = "（已实时注册，头显 SteamVR 库可见）";
+            else if (running) note = "（已写入清单并登记，实时注册失败，重启 SteamVR 后可见）";
+            else note = "（已写入清单并登记，重启 SteamVR 后可见）";
+            SetGameStatus("已添加「" + name + "」" + note + " 清单：" + manifest, false);
+            Log("[添加游戏] 已添加「" + name + "」到 " + vr + "，清单 " + manifest + (live ? "（实时注册成功）" : running ? "（实时注册失败，重启生效）" : "（重启 SteamVR 生效）"));
         }
         catch (Exception e)
         {
