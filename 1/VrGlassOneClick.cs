@@ -803,12 +803,13 @@ internal static class Program
 
     static string FindCf20DriverDir()
     {
-        // 优先：启动器自身目录下的 driver\cf20vive —— 发布包自带的新编译双柄驱动
-        // （含左右手注册）。旧方案平铺 dll 到包根、却从配置指向的旧版 CF20 包找驱动，
-        // 导致登记的始终是旧版单手柄 dll（只有右手），双手柄不生效。
+        // 候选顺序：①启动器自身目录下的 driver\cf20vive（发布包自带的新编译双柄驱动）
+        // ②配置指向的外部 CF20 包里的 driver\cf20vive（兼容用户既有安装）。
+        // 只按「目录存在」判定会登记到老安装里的旧版单手柄 dll —— 它丢弃 hand=1 的帧，
+        // SteamVR 就只有右手图标。这里按 dll 内容优先选含左手的双柄版。
+        var candidates = new List<string>();
         string local = Path.Combine(ExeDir, @"driver\cf20vive");
-        if (Directory.Exists(local)) return local;
-        // 回退：配置指向的旧版外部 CF20 包（兼容用户既有安装）
+        if (Directory.Exists(local)) candidates.Add(local);
         try
         {
             string cfg = Path.Combine(ExeDir, "VrGlassLauncher.config.json");
@@ -819,12 +820,38 @@ internal static class Program
                 if (d != null && d.TryGetValue("Cf20", out v))
                 {
                     string dir = Path.Combine((v as string ?? "").Trim(), @"driver\cf20vive");
-                    if (Directory.Exists(dir)) return dir;
+                    if (Directory.Exists(dir) && !candidates.Contains(dir)) candidates.Add(dir);
                 }
             }
         }
         catch { }
-        return null;
+        string fallback = null;
+        foreach (string dir in candidates)
+        {
+            if (Cf20DriverSupportsDualHand(dir)) return dir;
+            if (fallback == null) fallback = dir;
+        }
+        return fallback;
+    }
+
+    // 双柄版 dll 含左手序列号 "CF20-VIVE-LEFT"；旧版单手柄 dll 没有，会丢弃左手帧不回 ACK。
+    static bool Cf20DriverSupportsDualHand(string driverDir)
+    {
+        try
+        {
+            string dll = Path.Combine(driverDir, @"bin\win64\driver_cf20vive.dll");
+            if (!File.Exists(dll)) return false;
+            byte[] data = File.ReadAllBytes(dll);
+            const string marker = "CF20-VIVE-LEFT";
+            for (int i = 0; i <= data.Length - marker.Length; i++)
+            {
+                int j = 0;
+                while (j < marker.Length && data[i + j] == (byte)marker[j]) j++;
+                if (j == marker.Length) return true;
+            }
+            return false;
+        }
+        catch { return false; }
     }
 
     // 只保留当前模式需要的外部驱动：ALVR / 6DoF 驱动会抢同一个 HMD 和共享内存，

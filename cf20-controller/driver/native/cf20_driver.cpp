@@ -426,7 +426,7 @@ private:
             if (length != sizeof(Frame) || source.ipv4 != Loopback) continue;
             Frame next{};
             memcpy(&next, packet, sizeof(next));
-            if (next.magic[0] != 'C' || next.magic[1] != 'F' || next.magic[2] != '0' ||
+            if (next.magic[0] != 'C' || next.magic[1] != 'F' || next.magic[2] != '2' ||
                 next.magic[3] != '0' || next.version != 1 || (next.flags & ~7) ||
                 next.hand >= HandCount || next.reserved || !next.session ||
                 !(next.touchX >= -1.f && next.touchX <= 1.f && next.touchY >= -1.f && next.touchY <= 1.f)) continue;
@@ -471,11 +471,13 @@ private:
         state.backZ = backZ;
 
         // A right-hand anchor is estimated at the headset's right-front-below.
-        // The left hand mirrors the lateral offset only.
+        // 位置 = 0.23 * 横向(backZ,-backX) + 0.34 * 前后(backX,backZ)。
+        // 左手只把「横向」分量取反，前后深度两手一致；否则左手会被镜像到身后，
+        // SteamVR 场景里就只剩右手模型可见。
         const double side = (hand == HandLeft) ? -1.0 : 1.0;
-        pose.vecPosition[0] = m[0][3] + 0.23 * backZ - 0.34 * backX * side;
+        pose.vecPosition[0] = m[0][3] + 0.23 * backZ * side - 0.34 * backX;
         pose.vecPosition[1] = m[1][3] - 0.22;
-        pose.vecPosition[2] = m[2][3] - 0.23 * backX - 0.34 * backZ * side;
+        pose.vecPosition[2] = m[2][3] - 0.23 * backX * side - 0.34 * backZ;
         const double inverse = 1.0 / __builtin_sqrt(lengthSquared);
         pose.qRotation = {(state.headingW*w - state.headingY*y) * inverse,
                           (state.headingW*x + state.headingY*z) * inverse,

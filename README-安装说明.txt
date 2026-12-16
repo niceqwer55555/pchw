@@ -1,5 +1,5 @@
 VrGlassLite 启动器（3DoF / 6DoF / 投屏 三模块，可随时切换）
-Tag: v3.3.5
+Tag: v3.4.13
 编译工具链: .NET Framework csc (启动器, x86) / Zig 0.15.2 (驱动, x64 msvc) / MinGW-w64 (投屏, x64)
 
 ── 三个运行模块（启动器顶部「运行模式」切换，SteamVR 加载项随模式自动切换）──
@@ -12,12 +12,15 @@ VrGlassLauncher.exe        主图形启动器（内置 C# 蓝牙配对 + 三模�
 VrGlassOneClick.exe        命令行一键启动器
 VrGlassLauncher.config.json 启动器配置（新增 Mode 字段记住上次模式）
 trackConfig.json           手柄轨道配置
-driver_cf20vive.dll        CF20 双手柄 OpenVR 驱动（hand=0 右手 / hand=1 左手）
-driver.vrdrivermanifest    驱动清单
+driver\cf20vive\          CF20 双手柄 OpenVR 驱动（bin\win64\driver_cf20vive.dll + manifest，hand=0 右手 / hand=1 左手）
 driver\huaweicv1pro\      3DoF 头显驱动（免装 NOLO，自动登记）
 driver\huaweiVR\          6DoF 官方驱动（SLAM + 原生左右手柄，自动登记）
+steamVRDriver\huaweiVR\   6DoF 官方驱动的固定资源布局（注册表 Path 指向包根，驱动按此路径找 VR6DOF.dll/地图）
 HwVRDesktop.exe           投屏程序-自研（桌面镜像直出，随包编译）
-pcCastScreen\             投屏程序-官方（华为原生 PCCastScreen + VR Glass 驱动安装器）
+pcCastScreen\             投屏程序-官方（华为原生 PCCastScreen + VR Glass 驱动安装器 + resources UI 资源）
+config\                   官方投屏参数配置（setting.xml/ParamState.xml 等，PCCastScreen 必需）
+HwPCVRAssistant.exe       6DoF 头部追踪助手（包根即官方助手安装根，启动器自动识别并拉起）
+firstUse\ / resources\    6DoF 助手首次使用引导与 UI 资源（助手启动必需）
 desktop_mode.ini          投屏配置（默认开启头动跟随）
 投屏模式-使用说明.md        投屏热键与配置说明
 pose.ini                  6DoF 手柄姿态偏移模板（左右手旋转/平移）

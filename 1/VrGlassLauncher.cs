@@ -1501,7 +1501,13 @@ internal sealed partial class MainForm : Form
                     if (doCf)
                     {
                         string cfDriver = Cf20DriverDir(cf);
-                        if (cfDriver != null) RegisterDriver(reg, cfDriver, false, log);
+                        if (cfDriver != null)
+                        {
+                            RegisterDriver(reg, cfDriver, false, log);
+                            if (!Cf20DriverSupportsDualHand(cfDriver))
+                                log("    [警告] " + cfDriver + " 内是旧版单手柄 driver_cf20vive.dll（无左手注册）"
+                                    + "→ SteamVR 只会出现右手图标。请换成含 CF20-VIVE-LEFT 的双柄版 dll。");
+                        }
                         else log("    未找到 CF20 的 driver\\cf20vive（不影响 Xbox/飞鼠模式）");
                     }
                     PruneStaleExternalDrivers(reg, NoloDriverDir, Cf20DriverDir(cf), log);
@@ -3085,29 +3091,61 @@ internal sealed partial class MainForm : Form
 
     static string Cf20DriverDir(string cf20Exe)
     {
-        // 优先：启动器自身目录下的 driver\cf20vive —— 发布包自带的新编译双柄驱动
-        // （含左右手注册）。旧方案平铺 dll 到包根、却从配置指向的旧版 CF20 包找驱动，
-        // 导致登记的始终是旧版单手柄 dll（只有右手），双手柄不生效。
+        // 候选顺序：①启动器自身目录下的 driver\cf20vive（发布包自带的新编译双柄驱动）
+        // ②配置指向的外部 CF20 包里的 driver\cf20vive（兼容用户既有安装）。
+        // 关键：光是「目录存在」不够 —— 老安装里那份目录放的是旧版单手柄 dll，
+        // 它会吞掉左手帧（不回 ACK）→ SteamVR 只显示右手图标。所以按 dll 内容
+        // 判定是否双柄版，优先选双柄版；都不支持时才退回第一个存在的目录（并告警）。
+        var candidates = new List<string>();
         try
         {
             string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
-            if (!string.IsNullOrEmpty(exeDir))
-            {
-                string local = Path.Combine(exeDir, @"driver\cf20vive");
-                if (Directory.Exists(local)) return local;
-            }
+            if (!string.IsNullOrEmpty(exeDir)) candidates.Add(Path.Combine(exeDir, @"driver\cf20vive"));
         }
         catch { }
-        // 回退：配置指向的旧版外部 CF20 包（兼容用户既有安装）
-        if (string.IsNullOrEmpty(cf20Exe)) return null;
+        if (!string.IsNullOrEmpty(cf20Exe))
+        {
+            try
+            {
+                string baseDir = Path.GetDirectoryName(cf20Exe);
+                if (baseDir != null) candidates.Add(Path.Combine(baseDir, @"driver\cf20vive"));
+            }
+            catch { }
+        }
+        string fallback = null;
+        foreach (string dir in candidates)
+        {
+            if (!Directory.Exists(dir)) continue;
+            if (Cf20DriverSupportsDualHand(dir)) return dir;
+            if (fallback == null) fallback = dir;
+        }
+        return fallback;
+    }
+
+    // 判定 driver\cf20vive 里的是不是双柄版驱动：双柄 dll 含左手序列号 "CF20-VIVE-LEFT"，
+    // 旧版单手柄 dll 只有 "CF20-VIVE-RIGHT"，对 hand=1 的帧直接丢弃（不回 ACK），
+    // 表现就是「右手图标正常、左手永远显示等待驱动」。
+    static bool Cf20DriverSupportsDualHand(string driverDir)
+    {
         try
         {
-            string baseDir = Path.GetDirectoryName(cf20Exe);
-            if (baseDir == null) return null;
-            string d = Path.Combine(baseDir, @"driver\cf20vive");
-            return Directory.Exists(d) ? d : null;
+            string dll = Path.Combine(driverDir, @"bin\win64\driver_cf20vive.dll");
+            if (!File.Exists(dll)) return false;
+            return ContainsAscii(File.ReadAllBytes(dll), "CF20-VIVE-LEFT");
         }
-        catch { return null; }
+        catch { return false; }
+    }
+
+    static bool ContainsAscii(byte[] data, string text)
+    {
+        if (data == null || data.Length < text.Length || text.Length == 0) return false;
+        for (int i = 0; i <= data.Length - text.Length; i++)
+        {
+            int j = 0;
+            while (j < text.Length && data[i + j] == (byte)text[j]) j++;
+            if (j == text.Length) return true;
+        }
+        return false;
     }
 
     static string FindOpenVrPaths()
