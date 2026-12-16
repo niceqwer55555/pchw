@@ -139,10 +139,14 @@ internal sealed class Cf20Controller
                 }
             }
 
+            // 手柄数量按"实际连接成功"自动识别，不由勾选框预先写死：
+            // 连上 2 只 -> 双手柄；只连上 1 只 -> 单手柄（再唤醒另一只即可在运行中升级）。
             if (connected == 0)
                 _log("没有找到可用的 CF20 手柄：按一下手柄任意键唤醒，或点「扫描手柄」重新配对。");
+            else if (connected >= 2)
+                _log("自动识别：已连接 2 只手柄 → 双手柄模式（左手 + 右手）。");
             else
-                _log("自动连接完成：已连接 " + connected + " 只手柄。");
+                _log("自动识别：已连接 1 只手柄 → 单手柄模式；再唤醒另一只手柄将自动升级为双手柄。");
         }
         catch (Exception e) { _log("自动连接失败：" + e.Message); }
         finally { _autoConnecting = false; }
@@ -261,6 +265,17 @@ internal sealed class Cf20Controller
 
     internal Cf20Settings.Mode Mode { get { return _mode; } }
 
+    // 该手是否有 BLE 手柄连接（用于输出层判断是否发 ACTIVE 帧）。
+    // 非 WinRT 验证环境没有 _ble：为便于验证渲染，返回 true 保持两只手都激活。
+    bool HandConnected(int hand)
+    {
+#if CF20_WINRT
+        return hand >= 0 && hand < 2 && _ble[hand] != null && _ble[hand].IsConnected;
+#else
+        return true;
+#endif
+    }
+
     void EnsureViveOutput()
     {
         if (_viveOutputReady) return;
@@ -272,7 +287,14 @@ internal sealed class Cf20Controller
                 _udp.Client.ReceiveTimeout = 150;
             }
             for (int h = 0; h < 2; h++)
-                _vive[h] = new ViveHandOutput(_udp, delegate(string s) { _log(s); }, Cf20Settings.DefaultProfile(Cf20Settings.Mode.Vive), h);
+            {
+                int hand = h;
+                // 只有对应 BLE 手柄真正连接时该手才发 ACTIVE 帧；未连接的手不激活，
+                // 驱动端因此只注册实际存在的手柄（连1只=单手柄，连2只=双手柄，自动识别）。
+                _vive[h] = new ViveHandOutput(_udp, delegate(string s) { _log(s); },
+                    Cf20Settings.DefaultProfile(Cf20Settings.Mode.Vive), hand,
+                    delegate { return HandConnected(hand); });
+            }
             _viveOutputReady = true;
             StartRx();
         }

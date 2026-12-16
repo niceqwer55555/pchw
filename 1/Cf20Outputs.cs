@@ -12,6 +12,10 @@ internal sealed class ViveHandOutput
     readonly UdpClient _udp;
     readonly Action<string> _status;
     readonly int _hand;
+    // 该手是否"应激活"：由 Cf20Controller 用对应 Cf20Ble.IsConnected 注入。
+    // 未连接的手不发 ACTIVE 帧 -> 驱动端不执行 TrackedDeviceAdded -> SteamVR 不注册幽灵手柄，
+    // 从而实现"实际连上几只手柄，就显示几只"的自动识别。为 null 时按历史行为（始终激活）。
+    readonly Func<bool> _isActive;
     Cf20Profile _profile;
     uint _session, _sequence = 0, _recenterSerial = 1;
     Cf20Protocol.Quat _origin, _attitude;
@@ -22,9 +26,9 @@ internal sealed class ViveHandOutput
     int _ackFlags;
     string _desc = "";
 
-    internal ViveHandOutput(UdpClient udp, Action<string> status, Cf20Profile profile, int hand)
+    internal ViveHandOutput(UdpClient udp, Action<string> status, Cf20Profile profile, int hand, Func<bool> isActive = null)
     {
-        _udp = udp; _status = status; _profile = profile; _hand = hand;
+        _udp = udp; _status = status; _profile = profile; _hand = hand; _isActive = isActive;
         _attitude = new Cf20Protocol.Quat { w = 1 };
         _session = (uint)(DateTime.UtcNow.Ticks & 0xFFFFFFFF);
         if (_session == 0) _session = 1;
@@ -42,20 +46,25 @@ internal sealed class ViveHandOutput
         _recenterSerial++;
     }
 
+    bool HandActive { get { return _isActive == null || _isActive(); } }
+
     void Send(DateTime now, bool active)
     {
+        // 手柄未连接（或用户只连了一只）：仍发帧维持连接/ACK 通道，但不置 ACTIVE，
+        // 驱动端便不会为这只不存在/已断开的手注册控制器，也不产生幽灵模型。
+        bool handActive = active && HandActive;
         _sequence++;
-        int flags = active ? Cf20Protocol.ACTIVE : 0;
-        if (active && (now - _attitudeTime).TotalSeconds <= 0.6) flags |= Cf20Protocol.POSE_VALID;
-        if (active && _touching) flags |= Cf20Protocol.TOUCHING;
+        int flags = handActive ? Cf20Protocol.ACTIVE : 0;
+        if (handActive && (now - _attitudeTime).TotalSeconds <= 0.6) flags |= Cf20Protocol.POSE_VALID;
+        if (handActive && _touching) flags |= Cf20Protocol.TOUCHING;
         double tx = 0, ty = 0;
-        if (active && _touching)
+        if (handActive && _touching)
         {
             var t = Cf20Protocol.TouchAxes(true, _touchX, _touchY);
             tx = t[0]; ty = t[1];
         }
         byte[] frame = Cf20Protocol.BuildFrame(flags, _hand, _session, _sequence,
-            active ? _buttons : 0, _recenterSerial, _attitude, tx, ty);
+            handActive ? _buttons : 0, _recenterSerial, _attitude, tx, ty);
         try { _udp.Send(frame, frame.Length, Cf20Protocol.VIVE_HOST); }
         catch (SocketException) { }
         _sent = now;
@@ -82,7 +91,9 @@ internal sealed class ViveHandOutput
     internal void Tick(DateTime now)
     {
         string label;
-        if ((now - _ackTime).TotalSeconds > 1.3)
+        if (!HandActive)
+            label = "未连接（无手柄，SteamVR 不显示）";
+        else if ((now - _ackTime).TotalSeconds > 1.3)
             label = "等待 Vive 驱动回应，请查看驱动状态";
         else if ((_ackFlags & Cf20Protocol.ACK_TRACKING) != 0)
             label = "Vive 驱动已接收 · 控制器姿态有效";

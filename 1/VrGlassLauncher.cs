@@ -1077,6 +1077,9 @@ internal sealed partial class MainForm : Form
         public Config()
         {
             StartCf20 = false;
+            // 3DoF 默认开启双手柄：随包配置里没有 Cf20Dual 字段时走这里 (=true)，
+            // 即首次使用默认勾选；用户手动改过并存盘后配置里会有该字段，下次读取尊重用户选择。
+            Cf20Dual = true;
             StartSteamVr = true;
             AutoManageAddons = true;
             SetDisplay = true;
