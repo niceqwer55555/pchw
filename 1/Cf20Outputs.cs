@@ -18,11 +18,6 @@ internal sealed class ViveHandOutput
     readonly Func<bool> _isActive;
     Cf20Profile _profile;
     uint _session, _sequence = 0, _recenterSerial = 1;
-    // 诊断计数器：累计已发帧数，供启动后定位"某只手是否真的在发帧"。
-    internal uint FramesSent;
-    internal int Hand { get { return _hand; } }
-    DateTime _diagTime = DateTime.MinValue;
-    int _lastFlags;
     Cf20Protocol.Quat _origin, _attitude;
     Cf20Protocol.Quat _rawAttitude;          // 最近一次手柄上报的原始姿态（回正时用作新原点）
     bool _hasOrigin, _hasAttitude, _touching, _hasRawAttitude;
@@ -78,7 +73,6 @@ internal sealed class ViveHandOutput
         // 驱动端便不会为这只不存在/已断开的手注册控制器，也不产生幽灵模型。
         bool handActive = active && HandActive;
         _sequence++;
-        FramesSent++;
         int flags = handActive ? Cf20Protocol.ACTIVE : 0;
         // 手柄连着就持续上报姿态有效：有实时姿态用实时姿态，静置（IMU 暂不上报）时
         // 沿用最近一次/默认单位姿态。旧逻辑要求"最近 0.6 秒收到姿态包"才置位，
@@ -86,7 +80,6 @@ internal sealed class ViveHandOutput
         // 未连接的手（handActive=false）仍不置位，驱动不会注册幽灵手柄，自动识别不受影响。
         if (handActive) flags |= Cf20Protocol.POSE_VALID;
         if (handActive && _touching) flags |= Cf20Protocol.TOUCHING;
-        _lastFlags = flags;
         double tx = 0, ty = 0;
         if (handActive && _touching)
         {
@@ -144,18 +137,6 @@ internal sealed class ViveHandOutput
             label = "Vive 驱动在线 · 等待 SteamVR 接受控制器";
         string full = (_hand == Cf20Protocol.HAND_LEFT ? "左手 · " : "右手 · ") + label;
         if (full != _desc) { _desc = full; _status(full); }
-
-        // 诊断：每 3 秒打印一次该手的硬状态（帧数/激活/ACK），定位"只有一只手工作"的环节。
-        if ((now - _diagTime).TotalSeconds >= 3)
-        {
-            _diagTime = now;
-            _status((_hand == Cf20Protocol.HAND_LEFT ? "[诊断-左手]" : "[诊断-右手]")
-                + " 已发帧=" + FramesSent
-                + " 激活=" + (HandActive ? "是" : "否")
-                + " 帧标志=0x" + _lastFlags.ToString("X")
-                + " ACK=0x" + _ackFlags.ToString("X")
-                + " session=" + _session);
-        }
 
         if ((now - _sent).TotalSeconds >= 0.10) Send(now, true);
     }
