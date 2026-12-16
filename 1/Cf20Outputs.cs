@@ -24,9 +24,24 @@ internal sealed class ViveHandOutput
     DateTime _diagTime = DateTime.MinValue;
     int _lastFlags;
     Cf20Protocol.Quat _origin, _attitude;
-    bool _hasOrigin, _hasAttitude, _touching;
+    Cf20Protocol.Quat _rawAttitude;          // 最近一次手柄上报的原始姿态（回正时用作新原点）
+    bool _hasOrigin, _hasAttitude, _touching, _hasRawAttitude;
+    bool _recenterHeld;                      // 手柄回正键是否按住（上升沿触发一次）
     int _touchX, _touchY;
     uint _buttons;
+
+    // 与上游 VIVE_BITS 一致：回正键（VOLUME_UP）不映射成 SteamVR 按键位，只触发回正动作；
+    // 否则它会被当作多余的按钮位发给驱动。
+    static uint ViveButtonBits(HashSet<string> actions)
+    {
+        uint bits = 0;
+        if (actions.Contains("trigger")) bits |= (uint)Cf20Protocol.TRIGGER;
+        if (actions.Contains("pad")) bits |= (uint)Cf20Protocol.PAD;
+        if (actions.Contains("menu")) bits |= (uint)Cf20Protocol.BACK;
+        if (actions.Contains("system")) bits |= (uint)Cf20Protocol.HOME;
+        if (actions.Contains("grip")) bits |= (uint)Cf20Protocol.VOLUME_DOWN;
+        return bits;
+    }
     DateTime _attitudeTime = DateTime.MinValue, _sent = DateTime.MinValue, _ackTime = DateTime.MinValue;
     int _ackFlags;
     string _desc = "";
@@ -43,9 +58,13 @@ internal sealed class ViveHandOutput
 
     internal void Configure(Cf20Profile p) { _profile = p; }
 
+    // 回正：把该手最近一次上报的姿态设为新原点（与上游 recenter(report) 一致），
+    // 姿态立即归零，下一包开始 Relative(cur, origin)=单位四元数后再随手部转动。
+    // 序列号 +1 通知驱动重新对齐头显朝向。
     internal void Recenter()
     {
-        _hasOrigin = false; _hasAttitude = false;
+        if (_hasRawAttitude) { _origin = _rawAttitude; _hasOrigin = true; }
+        else { _hasOrigin = false; }
         _attitude = new Cf20Protocol.Quat { w = 1 };
         _attitudeTime = DateTime.MinValue;
         _recenterSerial++;
@@ -84,11 +103,22 @@ internal sealed class ViveHandOutput
     internal void Report(Cf20Protocol.Report r, DateTime now)
     {
         var map = Cf20Settings.MappingFor(Cf20Settings.Mode.Vive);
-        _buttons = (uint)_profile.ActiveActions(r.buttons, map);
+        var actions = _profile.ActiveActionSet(r.buttons, map);
+        _buttons = ViveButtonBits(actions);
+        // 手柄上的回正键（默认音量+）：按下瞬间把本手当前姿态设为新原点。
+        // 旧移植版漏了这一步，只有界面按钮能回正，且界面按钮只作用于「当前手」。
+        bool recenterNow = actions.Contains("recenter");
+        if (recenterNow && !_recenterHeld)
+        {
+            if (r.hasAttitude) { _rawAttitude = new Cf20Protocol.Quat { w = r.w, x = r.x, y = r.y, z = r.z }; _hasRawAttitude = true; }
+            Recenter();
+        }
+        _recenterHeld = recenterNow;
         _touching = r.hasTouch; _touchX = r.touchX; _touchY = r.touchY;
         if (r.hasAttitude)
         {
             var cur = new Cf20Protocol.Quat { w = r.w, x = r.x, y = r.y, z = r.z };
+            _rawAttitude = cur; _hasRawAttitude = true;
             if (!_hasOrigin) { _origin = cur; _hasOrigin = true; }
             var rel = Cf20Protocol.Relative(cur, _origin);
             _attitude = Cf20Protocol.AdjustableSteamPose(rel, _profile.flipH, _profile.flipV, _profile.sensitivity);

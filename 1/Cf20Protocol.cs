@@ -203,6 +203,22 @@ internal sealed class Cf20Profile
         }
         return result;
     }
+
+    // 返回本帧被物理按键触发的动作名集合（供 Vive 输出区分「按键位」与「回正动作」：
+    // 上游回正不占 Vive 按键位，而是在上升沿把该手当前姿态设为新原点）。
+    internal HashSet<string> ActiveActionSet(int buttons, Dictionary<string, int> mapping)
+    {
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < PHYS_MASKS.Length && i < bindings.Length; i++)
+        {
+            if ((buttons & PHYS_MASKS[i]) == 0) continue;
+            string action = bindings[i];
+            if (string.IsNullOrEmpty(action)) continue;
+            int bit;
+            if (mapping.TryGetValue(action, out bit)) result.Add(action);
+        }
+        return result;
+    }
 }
 
 internal static class Cf20Settings

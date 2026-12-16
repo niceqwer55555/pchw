@@ -43,6 +43,7 @@ internal sealed class Cf20Controller
     bool _lastDual = true;          // 记住最近一次单/双手柄选择，供守候分配手别
     const int PRESENCE_PERIOD_MS = 3000;
     const int PRESENCE_SCAN_MS = 4000;
+    const int QUICK_OP_TIMEOUT_MS = 6000; // 自动连接单步 WinRT 调用上限：失败快、尽快轮到扫描兜底
 #endif
 
     internal Cf20Controller(LogHandler log, DevicesHandler onDevices, LinkHandler onLink)
@@ -129,7 +130,36 @@ internal sealed class Cf20Controller
                 }
             }
 
-            // 1) 历史地址直连：不依赖广播，手柄已连接/未广播时最快
+            // 1) 先短扫描广播：这是最可靠、最快的方式（上游 check_auto 也是只靠扫描 + 过滤已知地址）。
+            //    手柄唤醒后会广播自己的地址，发现即连；休眠/未开的手柄不会让这里卡住（最多 5 秒）。
+            //    旧实现先逐个「按历史地址直连」，休眠手柄会让每次 WinRT 调用挂到 12 秒超时，
+            //    两只手叠加可卡住几十秒，期间界面停在未连接，也就表现为「无法自动连接」。
+            if (connected < wanted)
+            {
+                _log(connected == 0 ? "自动连接：扫描已配对/唤醒中的 CF20 手柄…" : "自动连接：继续扫描另一只 CF20 手柄…");
+                var excl = new List<ulong>(seen);
+                var found = await Cf20Ble.FindCf20Async(wanted - connected, 5000, KnownNumbers(known), excl.ToArray());
+                foreach (var dev in found)
+                {
+                    if (connected >= wanted) break;
+                    if (seen.Contains(dev.BluetoothAddress) || seen.Contains(SwapNumber(dev.BluetoothAddress))) continue;
+                    int hand = PickHand(dev.Address, hands, used, dual);
+                    if (hand < 0) continue;
+                    EnsureBle(hand);
+                    if (await _ble[hand].ConnectAsync(dev, QUICK_OP_TIMEOUT_MS))
+                    {
+                        used[hand] = true; connected++;
+                        seen.Add(dev.BluetoothAddress); seen.Add(SwapNumber(dev.BluetoothAddress));
+                        SaveHandAssignment(dev.Address, hand);
+                        Cf20Settings.SaveName(dev.Address, dev.Name);
+                        hands = Cf20Settings.ReadHands();
+                        _log("自动连接：已连接" + HandLabel(hand) + "手柄（" + dev.Name + "）。");
+                    }
+                }
+            }
+
+            // 2) 对扫描不到的历史地址再尝试直连（覆盖「系统已连着、设备不再广播」的情况）。
+            //    每一步 WinRT 调用用较短超时，失败快速落回后台守候，不长时间卡住流程。
             foreach (var addr in known)
             {
                 if (connected >= wanted) break;
@@ -143,47 +173,25 @@ internal sealed class Cf20Controller
                     Address = addr, BluetoothAddress = num, Name = NameForAddress(addr, names), Recognized = true
                 };
                 // ConnectAsync 会把 dev.Address 改写成系统返回的真实地址（并纠正旧版反序地址）
-                if (await _ble[hand].ConnectAsync(dev))
+                if (await _ble[hand].ConnectAsync(dev, QUICK_OP_TIMEOUT_MS))
                 {
                     used[hand] = true; connected++;
-                    seen.Add(dev.BluetoothAddress);
+                    seen.Add(dev.BluetoothAddress); seen.Add(SwapNumber(dev.BluetoothAddress));
                     SaveHandAssignment(dev.Address, hand);
                     Cf20Settings.SaveName(dev.Address, dev.Name);
                     hands = Cf20Settings.ReadHands();
-                }
-            }
-
-            // 2) 扫描广播：识别 Windows 已配对但从未被本工具记住的手柄，或等待用户唤醒
-            if (connected < wanted)
-            {
-                _log(connected == 0 ? "正在扫描已配对/唤醒中的 CF20 手柄…" : "继续扫描另一只 CF20 手柄…");
-                var found = await Cf20Ble.FindCf20Async(wanted - connected, 8000, KnownNumbers(known));
-                foreach (var dev in found)
-                {
-                    if (connected >= wanted) break;
-                    if (seen.Contains(dev.BluetoothAddress) || seen.Contains(SwapNumber(dev.BluetoothAddress))) continue;
-                    int hand = PickHand(dev.Address, hands, used, dual);
-                    if (hand < 0) continue;
-                    EnsureBle(hand);
-                    if (await _ble[hand].ConnectAsync(dev))
-                    {
-                        used[hand] = true; connected++;
-                        seen.Add(dev.BluetoothAddress);
-                        SaveHandAssignment(dev.Address, hand);
-                        Cf20Settings.SaveName(dev.Address, dev.Name);
-                        hands = Cf20Settings.ReadHands();
-                    }
+                    _log("自动连接：已直连" + HandLabel(hand) + "手柄（" + dev.Name + "）。");
                 }
             }
 
             // 手柄数量按"实际连接成功"自动识别，不由勾选框预先写死：
             // 连上 2 只 -> 双手柄；只连上 1 只 -> 单手柄（再唤醒另一只即可在运行中升级）。
             if (connected == 0)
-                _log("没有找到可用的 CF20 手柄：按一下手柄任意键唤醒，或点「扫描手柄」重新配对。");
+                _log("没有找到可用的 CF20 手柄：按一下手柄任意键唤醒，后台会持续守候并自动连接；或点「扫描手柄」重新配对。");
             else if (connected >= 2)
                 _log("自动识别：已连接 2 只手柄 → 双手柄模式（左手 + 右手）。");
             else
-                _log("自动识别：已连接 1 只手柄 → 单手柄模式；再唤醒另一只手柄将自动升级为双手柄。");
+                _log("自动识别：已连接 1 只手柄 → 单手柄模式；唤醒另一只手柄后将自动升级为双手柄。");
         }
         catch (Exception e) { _log("自动连接失败：" + e.Message); }
         finally { _autoConnecting = false; }
@@ -191,8 +199,9 @@ internal sealed class Cf20Controller
 
     // ==== 修复1：唤醒即连的后台守候（对齐上游 ble.py::check_auto）====
     // 一次性 AutoConnectAsync 结束后手柄若未开，后续唤醒需能自动连接。
-    // 定时器每 3 秒检查：只对"未连接、且本会话未由 BLE 看门狗接管"的手槽做短扫描；
-    // 发现广播中的已知 CF20 就分配手别并连接。BLE 层看门狗仍负责已连过又断开的重连，两者互补。
+    // 定时器每 3 秒检查：对未连接、未手动断开的手槽做一个 4 秒短扫描，
+    // 发现广播中的已知 CF20 就分配手别并连接。BLE 看门狗的直连重连与本守候共用
+    // Cf20Ble 内部的连接闸门，互不重叠，任一方先连上都算成功。
     void StartPresenceWatch()
     {
         if (!Cf20Settings.ReadAutoConnect()) return; // 总开关关闭则全局不守候
@@ -209,6 +218,8 @@ internal sealed class Cf20Controller
         try { if (_presenceTimer != null) { _presenceTimer.Dispose(); _presenceTimer = null; } } catch { }
     }
 
+    static string HandLabel(int hand) { return hand == Cf20Protocol.HAND_LEFT ? "左手" : "右手"; }
+
     async void PresenceTick()
     {
         if (!_presenceActive || !Cf20Settings.ReadAutoConnect()) return;
@@ -223,19 +234,31 @@ internal sealed class Cf20Controller
             var names = Cf20Settings.ReadNames();
             bool[] used = new bool[2];
             var needHand = new List<int>();
+            var excl = new List<ulong>();
             for (int h = 0; h < 2; h++)
             {
-                // 已连接的手跳过
-                if (_ble[h] != null && _ble[h].IsConnected) { used[h] = true; continue; }
-                // 该手由 BLE 层看门狗接管（曾连过、正在重连）或用户手动断开 → 本守候不重复处理
-                if (_ble[h] != null && (_ble[h].HasLastDev || _ble[h].IsBusy || _ble[h].ManualDisconnect)) continue;
+                // 已连接的手跳过，并把它占用的设备地址排除出扫描（防止同一设备被误分给另一只手）
+                if (_ble[h] != null && _ble[h].IsConnected)
+                {
+                    used[h] = true;
+                    if (_ble[h].LastAddress != 0)
+                    {
+                        excl.Add(_ble[h].LastAddress);
+                        excl.Add(SwapNumber(_ble[h].LastAddress));
+                    }
+                    continue;
+                }
+                // 用户手动断开、或看门狗正在重连中 → 本守候不重复处理
+                if (_ble[h] != null && (_ble[h].IsBusy || _ble[h].ManualDisconnect)) continue;
                 needHand.Add(h);
             }
             if (needHand.Count == 0) return;
 
             // 短扫描广播，凑够缺口就提前返回；KnownNumbers 让"已记住但没广播名字"的手也能被发现
             int want = _lastDual ? needHand.Count : 1;
-            var found = await Cf20Ble.FindCf20Async(want, PRESENCE_SCAN_MS, KnownNumbers(known));
+            var found = await Cf20Ble.FindCf20Async(want, PRESENCE_SCAN_MS, KnownNumbers(known), excl.ToArray());
+            if (found.Count == 0) return;
+            _log("守候扫描：发现 " + found.Count + " 个唤醒中的手柄，尝试自动连接…");
             foreach (var dev in found)
             {
                 if (needHand.Count == 0) break;
@@ -243,18 +266,18 @@ internal sealed class Cf20Controller
                 if (hand < 0 || !needHand.Contains(hand)) continue;
                 EnsureBle(hand);
                 dev.Name = NameForAddress(dev.Address, names);
-                if (await _ble[hand].ConnectAsync(dev))
+                if (await _ble[hand].ConnectAsync(dev, QUICK_OP_TIMEOUT_MS))
                 {
                     used[hand] = true;
                     needHand.Remove(hand);
                     SaveHandAssignment(dev.Address, hand);
                     Cf20Settings.SaveName(dev.Address, dev.Name);
-                    _log("唤醒即连：已自动连接" + (hand == Cf20Protocol.HAND_LEFT ? "左手" : "右手") + "手柄。");
+                    _log("唤醒即连：已自动连接" + HandLabel(hand) + "手柄。");
                     _onLink(hand, "connected", "手柄已唤醒并自动连接");
                 }
             }
         }
-        catch { } // 守候是后台增强，任何异常都不能影响主流程
+        catch (Exception e) { _log("守候扫描异常：" + e.Message); } // 守候是后台增强，异常只记日志，不影响主流程
         finally { Interlocked.Exchange(ref _presenceBusy, 0); }
     }
 #endif
@@ -378,6 +401,16 @@ internal sealed class Cf20Controller
     internal void Recenter(int hand)
     {
         if (hand >= 0 && hand < 2 && _vive[hand] != null) _vive[hand].Recenter();
+    }
+
+    // 回正所有“已连接/已激活”的手。界面上的「回正」按钮用这个：
+    // 旧实现按「映射到」下拉框（默认右手）只回正一只手，双手柄时左手永远不回正。
+    internal void RecenterAll()
+    {
+        for (int h = 0; h < 2; h++)
+        {
+            if (_vive[h] != null && HandConnected(h)) _vive[h].Recenter();
+        }
     }
 
     internal void SetMode(Cf20Settings.Mode mode)

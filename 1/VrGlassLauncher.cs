@@ -610,11 +610,12 @@ internal sealed partial class MainForm : Form
         grpPeri.Controls.Add(cboCf20Mode);
 
         btnCf20Recenter = new Button();
-        btnCf20Recenter.Text = "回正(当前手)";
-        btnCf20Recenter.SetBounds(290, 94, 120, 26);
+        btnCf20Recenter.Text = "回正(全部手柄)";
+        btnCf20Recenter.SetBounds(286, 94, 130, 26);
         btnCf20Recenter.Click += delegate
         {
-            if (_cf20 != null) _cf20.Recenter(cboCf20Hand.SelectedIndex);
+            // 双手柄时同时回正左右手（旧版只回正「映射到」下拉框当前选中的手，默认右手 → 左手不回正）
+            if (_cf20 != null) _cf20.RecenterAll();
         };
         grpPeri.Controls.Add(btnCf20Recenter);
 
