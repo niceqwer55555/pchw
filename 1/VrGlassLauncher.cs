@@ -840,7 +840,9 @@ internal sealed partial class MainForm : Form
         if (fit > 1f) fit = 1f;          // 大屏不强行放大
         // 低分辨率下不再把整窗压得过小（字会难读），而是保留可读比例，
         // 让超出的高度交给垂直滚动条：拖动滑块 / 滚轮即可看到底部功能。
-        const float MinFit = 0.78f;
+        // 从 0.78 下调到 0.70：整体缩小一档，配合下方"视口封顶到主按钮行"，
+        // 窗口不再占据大半屏幕；字号约 6.3pt，仍清晰可读。
+        const float MinFit = 0.70f;
         if (fit < MinFit) fit = MinFit;
 
         float kx = fit * sx, ky = fit * sy;
@@ -856,7 +858,13 @@ internal sealed partial class MainForm : Form
         // 关键：垂直滚动条会占用视口宽度，这里预先把它的宽度加回视口，避免因此误出现水平滚动条。
         // 这样用户看到的就只有一条干净的垂直滑动块，拖动/滚轮即可看到最底部的游戏库等功能。
         bool overW = contentW > availW;
-        bool overH = contentH > availH;
+        // 视口高度不再撑满整个可用区。设计坐标里"连接/体检/退出"主按钮行位于
+        // y≈1078..1126，日志(1134..1272)和游戏库(1282..1492)属于次要信息。
+        // 把视口封顶到主按钮行下方一点（设计 y≈1140，按 ky 缩放），窗口就不会
+        // 占据大半屏幕，同时主操作按钮始终可见；日志/游戏库留给垂直滚动。
+        const int PrimaryBottomDesign = 1140;
+        int primaryH = Math.Max(240, (int)Math.Ceiling(PrimaryBottomDesign * ky));
+        bool overH = contentH > Math.Min(availH, primaryH);
         int viewW = contentW, viewH = contentH;
         if (overW || overH)
         {
@@ -866,7 +874,7 @@ internal sealed partial class MainForm : Form
                 viewW = Math.Min(contentW + SystemInformation.VerticalScrollBarWidth + 2, availW);
             else if (overW)
                 viewW = availW;
-            if (overH) viewH = availH;
+            if (overH) viewH = Math.Min(availH, primaryH);
             else if (overW) viewH = Math.Min(contentH + SystemInformation.HorizontalScrollBarHeight + 2, availH);
         }
         ClientSize = new Size(viewW, viewH);
