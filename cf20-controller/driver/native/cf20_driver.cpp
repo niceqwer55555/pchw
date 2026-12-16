@@ -381,13 +381,16 @@ private:
         host_->GetRawTrackedDevicePoses(0, &out, 1);
         if (out.bDeviceIsConnected && out.bPoseIsValid) return true;
 
-        vr::TrackedDevicePose_t all[vr::k_unMaxTrackedDeviceCount]{};
-        host_->GetRawTrackedDevicePoses(0, all, vr::k_unMaxTrackedDeviceCount);
+        // NOTE: this array lives as a Provider member (static storage), not on
+        // the stack. TrackedDevicePose_t is large; a 64-entry stack array would
+        // require the __chkstk stack probe, which this freestanding (no-CRT)
+        // build does not provide, causing an undefined-symbol link error.
+        host_->GetRawTrackedDevicePoses(0, allPoses_, vr::k_unMaxTrackedDeviceCount);
         // Prefer a device explicitly tagged HMD. IVRProperties exposes only
         // ReadPropertyBatch (GetProperty lives in the removed helper class).
         if (props_) {
             for (uint32_t i = 0; i < vr::k_unMaxTrackedDeviceCount; ++i) {
-                if (!all[i].bDeviceIsConnected || !all[i].bPoseIsValid) continue;
+                if (!allPoses_[i].bDeviceIsConnected || !allPoses_[i].bPoseIsValid) continue;
                 if (i == controllers_[0].deviceIndex() || i == controllers_[1].deviceIndex()) continue;
                 auto container = props_->TrackedDeviceToPropertyContainer(static_cast<vr::TrackedDeviceIndex_t>(i));
                 int32_t deviceClass = 0;
@@ -397,16 +400,16 @@ private:
                 read.unBufferSize = sizeof(deviceClass);
                 props_->ReadPropertyBatch(container, &read, 1);
                 if (read.eError == vr::TrackedProp_Success && deviceClass == vr::TrackedDeviceClass_HMD) {
-                    out = all[i];
+                    out = allPoses_[i];
                     return true;
                 }
             }
         }
         // Last resort: any valid, connected pose that is not one of ours.
         for (uint32_t i = 0; i < vr::k_unMaxTrackedDeviceCount; ++i) {
-            if (!all[i].bDeviceIsConnected || !all[i].bPoseIsValid) continue;
+            if (!allPoses_[i].bDeviceIsConnected || !allPoses_[i].bPoseIsValid) continue;
             if (i == controllers_[0].deviceIndex() || i == controllers_[1].deviceIndex()) continue;
-            out = all[i];
+            out = allPoses_[i];
             return true;
         }
         return false;
@@ -485,6 +488,9 @@ private:
 
     Controller controllers_[HandCount]{};
     HandState hands_[HandCount]{};
+    // Pose scratch buffer kept in static storage (Provider is a global): a
+    // 64-entry stack array would pull in __chkstk, absent in this no-CRT build.
+    vr::TrackedDevicePose_t allPoses_[vr::k_unMaxTrackedDeviceCount]{};
     vr::IVRServerDriverHost* host_ = nullptr;
     vr::IVRProperties* props_ = nullptr;
     vr::IVRDriverLog* log_ = nullptr;
