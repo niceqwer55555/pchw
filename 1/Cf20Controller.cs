@@ -319,16 +319,25 @@ internal sealed class Cf20Controller
         return true;
     }
 
-    // 把某设备连到指定手
-    internal void Connect(BleDeviceInfo dev, int hand)
+    // 把某设备连到指定手，返回实际使用的手（0=右 1=左）。
+    // 手动逐只连接时用户常忘记切换手别下拉框（默认右手），若两只都连到同一只手，
+    // ConnectAsync 开头的 Disconnect(false) 会把前一只踢掉 → SteamVR 只剩一个图标。
+    // 这里自动避让：目标手已占用就改用空闲手，保证两只手柄落到左右两个槽。
+    internal int Connect(BleDeviceInfo dev, int hand)
     {
 #if CF20_WINRT
         if (hand != 0 && hand != 1) hand = 0;
+        if (HandConnected(hand))
+        {
+            int other = hand == Cf20Protocol.HAND_RIGHT ? Cf20Protocol.HAND_LEFT : Cf20Protocol.HAND_RIGHT;
+            if (!HandConnected(other)) hand = other;
+        }
         EnsureBle(hand);
         _ble[hand].Connect(dev);
 #else
         _log("蓝牙连接需要 Windows 版本。");
 #endif
+        return hand;
     }
 
     internal void Disconnect(int hand)
@@ -364,7 +373,16 @@ internal sealed class Cf20Controller
     bool HandConnected(int hand)
     {
 #if CF20_WINRT
-        return hand >= 0 && hand < 2 && _ble[hand] != null && _ble[hand].IsConnected;
+        if (hand < 0 || hand >= 2 || _ble[hand] == null) return false;
+        // 激活判据用「已成功连接并记住设备」(HasLastDev)，而不是易波动的 IsConnected。
+        // WinRT 的 ConnectionStatus 在手柄休眠 / 看门狗重连握手期间会短暂(甚至持续)报
+        // Disconnected，若仅凭 IsConnected，明明配对好的两只手柄里那只状态稍有波动的
+        // 就会被误判为“不存在”→ 停止发 ACTIVE → SteamVR 里对应控制器图标不亮/消失
+        // （典型现象：连了两只却只有右手图标亮）。
+        // HasLastDev 在连接成功时置位、仅用户手动断开(Disconnect(true))时清除，稳定表达
+        // “这只手柄在本会话是存在的”；休眠时看门狗保持它并自动重连，图标得以保留。
+        // 自动识别仍成立：从未连过的手 HasLastDev=false → 不激活（连几只显示几只）。
+        return _ble[hand].HasLastDev || _ble[hand].IsConnected;
 #else
         return true;
 #endif

@@ -2739,7 +2739,8 @@ internal sealed partial class MainForm : Form
         var item = cboCf20Devices.SelectedItem as Cf20DeviceItem;
         if (item == null) { MessageBox.Show("请先扫描并选择一只手柄。", Text); return; }
         int hand = cboCf20Hand.SelectedIndex; // 0=右手 1=左手
-        _cf20.Connect(item.Device, hand);
+        hand = _cf20.Connect(item.Device, hand); // 目标手已占用时自动避让到空闲手，返回真实手别
+        if (cboCf20Hand.SelectedIndex != hand) cboCf20Hand.SelectedIndex = hand;
         _cf20.SaveHandAssignment(item.Device.Address, hand);
         Cf20Settings.SaveName(item.Device.Address, item.Device.Name);
         lblCfPairStatus.Text = "正在连接 " + item.Device.Name + " → " + (hand == 1 ? "左手" : "右手") + "…";
