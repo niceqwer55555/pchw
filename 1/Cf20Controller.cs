@@ -114,10 +114,12 @@ internal sealed class Cf20Controller
             //    "未连接"，表现为"点启动后手柄很快掉线"。已连的手只需占槽+计入，不再重连。
             for (int h = 0; h < 2; h++)
             {
-                // HasLastDev：本会话已连过且未被用户手动断开（手动 Disconnect(true) 会清 _lastDev）。
-                // 即便此刻因休眠 IsConnected=false，也交给 BLE 看门狗统一重连，AutoConnect 不插手，
-                // 避免两者并发对同一设备 ConnectAsync 抢锁。
-                if (_ble[h] != null && _ble[h].HasLastDev)
+                // 只有 BLE 链路真正连着（IsConnected）、或看门狗正在重连（IsBusy）才算"已接管"。
+                // 绝不能用 HasLastDev：手柄休眠/掉线后 IsConnected=false，但 HasLastDev 仍为 true
+                // （只有手动 Disconnect(true) 才清），若据此"沿用跳过"，历史直连和扫描阶段也会因
+                // seen 命中而跳过这只手 -> 点「连接已配对」永远无法重连休眠手柄，表现为
+                // "只能点一次，再点连不上"。休眠且无人接管的手必须进入下面的直连/扫描流程重连。
+                if (_ble[h] != null && (_ble[h].IsConnected || _ble[h].IsBusy))
                 {
                     used[h] = true;
                     connected++;
