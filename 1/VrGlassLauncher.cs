@@ -1331,8 +1331,9 @@ internal sealed partial class MainForm : Form
     void Connect()
     {
         if (_busy) return;
-        // 醒目提醒（不阻断）：VR Glass 驱动未装时在日志与顶部横幅高亮提示，流程照常继续。
-        WarnDriverIfMissing(delegate(string s) { Log(s); });
+        // 初始化检测：VR Glass 虚拟显示驱动未装时主动弹窗引导一键安装（提权运行 DriverSetUp.exe），
+        // 仍不阻断——用户选「否」或安装失败都照常继续，装好后后台自动刷新横幅状态。
+        EnsureDriverPromptInstall(delegate(string s) { Log(s); });
         if (_glassDevice == null) { MessageBox.Show("未检测到 VR Glass，请检查线缆后刷新设备。", Text); return; }
 
         int mode = CurrentMode();
@@ -1647,6 +1648,9 @@ internal sealed partial class MainForm : Form
         log("[设备] IMU HID VID_12D1&PID_1092: " + (imu ? "OK" : "缺失"));
         if (!imu) err++;
         log("[设备] 6DoF 套件 VID_12D1&PID_3A09: " + PnpStateText("%VID_12D1&PID_3A09%"));
+        log("[驱动] VR Glass 虚拟显示驱动: " + (OfficialDriverInstalled() ? "已安装" : "未安装")
+            + "  虚拟屏 HWI0000: " + (VirtualDisplayPresent() ? "已枚举" : "未枚举")
+            + (OfficialDriverInstalled() ? "" : "（可在顶部红色横幅点「安装 VR Glass 驱动」）"));
 
         string gpu = GpuName();
         log("[显卡] " + gpu);

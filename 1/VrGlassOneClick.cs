@@ -474,8 +474,30 @@ internal static class Program
 
     static bool PnpExists(string like) { return PnpState(like) == 1; }
 
-    // VR Glass 驱动是否已装（虚拟显示驱动系统服务存在即认为已装）：所有模式的地基。
-    // 与 GUI 版 OfficialDriverInstalled 保持一致的服务名集合。
+    // 虚拟显示设备 HWI0000 是否已枚举到（驱动装好且设备启用后会出现这块虚拟屏）
+    static bool CliVirtualDisplayPresent()
+    {
+        try
+        {
+            for (int i = 0; ; i++)
+            {
+                var dd = new DISPLAY_DEVICE();
+                dd.cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE));
+                if (!EnumDisplayDevices(null, (uint)i, ref dd, 0)) break;
+                if ((dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) == 0) continue;
+                var dd2 = new DISPLAY_DEVICE();
+                dd2.cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE));
+                if (EnumDisplayDevices(dd.DeviceName, 0, ref dd2, 0) &&
+                    (dd2.DeviceID ?? "").IndexOf("HWI0000", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    // VR Glass 驱动是否已装（系统服务存在或虚拟屏 HWI0000 已枚举）：所有模式的地基。
+    // 与 GUI 版 OfficialDriverInstalled 保持一致的判据。
     static bool CliDriverInstalled()
     {
         try
@@ -486,18 +508,20 @@ internal static class Program
                     return true;
         }
         catch { }
-        return false;
+        return CliVirtualDisplayPresent();
     }
 
     // 醒目驱动提醒（不阻断）：未装时在控制台高亮提示，流程照常继续。
+    // 命令行无 UI，不弹安装器；给出以管理员身份运行 DriverSetUp.exe 的一键安装命令。
     static void WarnDriverIfMissing()
     {
         if (CliDriverInstalled()) return;
         string setup = Path.Combine(ExeDir, "pcCastScreen", "DriverSetUp", "DriverSetUp.exe");
         Console.WriteLine("    ============================================================");
-        Console.WriteLine("    【重要提醒】未安装 VR Glass 驱动（虚拟显示 + IMU USB）！");
+        Console.WriteLine("    【重要提醒】未安装 VR Glass 虚拟显示驱动（虚拟屏幕 + IMU USB）！");
         Console.WriteLine("    3DoF / 6DoF / 投屏 都依赖该驱动，未安装可能导致头显无画面或无法定位。");
-        Console.WriteLine("    请以管理员身份运行: " + setup);
+        Console.WriteLine("    一键安装（需管理员权限）: \"" + setup + "\"");
+        Console.WriteLine("    安装完成后重新运行本命令即可。");
         Console.WriteLine("    （本次仍按你的选择继续，不再阻断）");
         Console.WriteLine("    ============================================================");
     }
@@ -713,7 +737,8 @@ internal static class Program
 
     static void CheckDrivers(int mode)
     {
-        Console.WriteLine("    VR Glass 系统驱动(虚拟显示/IMU): " + (CliDriverInstalled() ? "已安装" : "未安装（所有模式都无法使用，请先运行 pcCastScreen\\DriverSetUp\\DriverSetUp.exe）"));
+        Console.WriteLine("    VR Glass 系统驱动(虚拟显示/IMU): " + (CliDriverInstalled() ? "已安装" : "未安装（所有模式都无法使用，请先运行 pcCastScreen\\DriverSetUp\\DriverSetUp.exe）")
+            + "  虚拟屏 HWI0000: " + (CliVirtualDisplayPresent() ? "已枚举" : "未枚举"));
         string reg = FindVrPathReg();
         if (reg == null) { Console.WriteLine("    未找到 SteamVR（vrpathreg.exe）。"); _errors++; return; }
         Console.WriteLine("    " + reg);

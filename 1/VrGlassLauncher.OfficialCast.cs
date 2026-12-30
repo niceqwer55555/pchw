@@ -10,6 +10,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -61,7 +62,21 @@ internal sealed partial class MainForm
         }
     }
 
-    // 虚拟显示驱动是否已装：检查系统服务项（存在即认为已安装）
+    // 虚拟显示设备 HWI0000 是否已枚举到（驱动装好且设备启用后 Windows 会多出这块虚拟屏）
+    static bool VirtualDisplayPresent()
+    {
+        try
+        {
+            foreach (var d in GetDisplays())
+                if ((d.Id ?? "").IndexOf("HWI0000", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+        }
+        catch { }
+        return false;
+    }
+
+    // 虚拟显示驱动是否已装：检查系统服务项，或虚拟显示设备 HWI0000 已枚举。
+    // 只查服务会漏掉「服务名不同但设备确实在」的情况；补 HWI0000 兜底避免误报未装。
     static bool OfficialDriverInstalled()
     {
         try
@@ -72,7 +87,7 @@ internal sealed partial class MainForm
                     return true;
         }
         catch { }
-        return false;
+        return VirtualDisplayPresent();
     }
 
     // 驱动状态文字 + 颜色，供全局横幅与投屏面板标签共用。
@@ -87,8 +102,10 @@ internal sealed partial class MainForm
         }
         if (OfficialDriverInstalled())
         {
-            text = "VR Glass 驱动已安装 ✓ 可以启动 3DoF / 6DoF / 投屏。";
-            color = Color.DarkGreen;
+            text = VirtualDisplayPresent()
+                ? "VR Glass 驱动已安装 ✓ 虚拟屏 HWI0000 已就绪，可以启动 3DoF / 6DoF / 投屏。"
+                : "VR Glass 驱动服务已装，但虚拟屏 HWI0000 未枚举（可能未启用/需重启）；可点「安装 VR Glass 驱动」重装。";
+            color = VirtualDisplayPresent() ? Color.DarkGreen : Color.DarkOrange;
         }
         else
         {
@@ -130,6 +147,61 @@ internal sealed partial class MainForm
             lblCastDriverStatus.ForeColor = ok ? Color.DarkOrange : Color.DarkRed;
         }
         if (!ok) MessageBox.Show("未找到驱动安装器 pcCastScreen\\DriverSetUp\\DriverSetUp.exe。", "安装驱动");
+        else WatchDriverInstallComplete();
+    }
+
+    // 安装器提权运行（Verb=runas），拿不到子进程句柄；改为后台轮询服务/虚拟屏，
+    // 一旦检测到驱动装好即自动刷新横幅状态，省去用户手点「重新检测」。最多等 3 分钟。
+    void WatchDriverInstallComplete()
+    {
+        var t = new Thread(delegate()
+        {
+            try
+            {
+                for (int i = 0; i < 90; i++)
+                {
+                    Thread.Sleep(2000);
+                    if (OfficialDriverInstalled())
+                    {
+                        var f = _ui;
+                        if (f != null)
+                        {
+                            try { f.BeginInvoke(new Action(delegate { UpdateCastDriverStatus(); })); } catch { }
+                        }
+                        UiLog("    [驱动] 检测到 VR Glass 虚拟显示驱动已安装，状态已刷新。");
+                        return;
+                    }
+                }
+            }
+            catch { }
+        });
+        t.IsBackground = true;
+        t.Start();
+    }
+
+    // 连接/启动初始化时调用：检测到驱动未装则主动弹窗引导一键安装（提权运行 DriverSetUp.exe），
+    // 仍不阻断——用户选「否」照常继续；装好后由 WatchDriverInstallComplete 自动刷新状态。
+    void EnsureDriverPromptInstall(Action<string> log)
+    {
+        if (OfficialDriverInstalled()) return;
+        WarnDriverIfMissing(log);
+        bool go = false;
+        try
+        {
+            go = MessageBox.Show(
+                "未检测到 VR Glass 虚拟显示驱动（虚拟屏幕 + IMU USB），3DoF / 6DoF / 投屏都可能无画面或无法定位。\n\n" +
+                "是否现在启动驱动安装器？（需管理员权限，按系统弹窗完成安装；装好后会自动刷新状态）\n" +
+                "选「否」将跳过安装并继续本次启动。",
+                "安装 VR Glass 驱动", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
+        }
+        catch { }
+        if (go)
+        {
+            log("    正在启动 VR Glass 驱动安装器（需管理员权限）…");
+            InstallOfficialCastDriver();
+        }
+        else
+            log("    已跳过驱动安装，继续本次启动（顶部红色横幅可随时安装）。");
     }
 
     // 启动驱动安装器的纯逻辑（static，供安装按钮等共用）。
