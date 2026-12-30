@@ -260,6 +260,100 @@ internal static class Program
         catch (Exception e) { Console.WriteLine("    启动 PCVR 助手失败: " + e.Message); return false; }
     }
 
+    // ============ 虚拟显示总线驱动 plug/unplug（逆向 virtual_display_device.sys）============
+    // 真正把 HWI0000 虚拟显示器插进 Windows 显示器列表的是总线驱动的 plug IOCTL，
+    // 不是 virtual_display.exe / VRGlassCompositor.exe（那两个是依赖 VR_Init 的画面合成器，
+    // 没 SteamVR 会秒退、且要求虚拟屏已被 plug）。本实现纯驱动层，不需要 SteamVR。
+    // 设备接口 GUID {B85B7C50-6A01-11D2-B841-FF2210915171}；
+    // plug 输入 62 字节：DWORD 8 + DWORD SerialNo + UTF-16 "{HW}\VirtualDisplayDevice"\0；
+    // IOCTL：Nolo 0x002A6EE3 / Huawei 0x002A4000（先试 Nolo，再试 Huawei，与逆向 auto 一致）。
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, EntryPoint = "CM_Get_Device_Interface_List_SizeW")]
+    static extern int CmGetDeviceInterfaceListSizeW(out uint len, ref Guid ifaceGuid, string deviceId, uint flags);
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, EntryPoint = "CM_Get_Device_Interface_ListW")]
+    static extern int CmGetDeviceInterfaceListW(ref Guid ifaceGuid, string deviceId, StringBuilder buffer, uint len, uint flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateFileW(string fileName, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(IntPtr hDevice, uint code, byte[] inBuf, uint inLen, IntPtr outBuf, uint outLen, out uint ret, IntPtr overlapped);
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr h);
+    static readonly Guid VirtualDisplayIfaceGuid = new Guid("B85B7C50-6A01-11D2-B841-FF2210915171");
+    const uint CM_GET_DEVICE_INTERFACE_LIST_PRESENT = 1;
+    const uint CR_SUCCESS = 0;
+    const uint IOCTL_NOLO_PLUG = 0x002A6EE3u;
+    const uint IOCTL_HUAWEI_PLUG = 0x002A4000u;
+
+    // 启动模式时 plug 出虚拟扩展屏 HWI0000（与 GUI 版 PlugVirtualDisplay 对称）。
+    // 已枚举则复用；否则打开总线驱动接口发 plug IOCTL，成功后轮询等待 PnP 枚举。
+    // 失败只记日志不阻断主流程；退出/切换/连接前的清理名单与逻辑完全不变。
+    static void CliPlugVirtualDisplay()
+    {
+        if (CliVirtualDisplayPresent())
+        {
+            Console.WriteLine("    [扩展屏] 虚拟屏 HWI0000 已枚举，复用");
+            return;
+        }
+        try
+        {
+            Guid g = VirtualDisplayIfaceGuid;
+            uint size = 0;
+            int cr = CmGetDeviceInterfaceListSizeW(out size, ref g, null, CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
+            if (cr != CR_SUCCESS || size <= 1)
+            {
+                Console.WriteLine("    [扩展屏] 未找到虚拟显示总线驱动接口（请确认已安装 VR Glass 驱动）");
+                return;
+            }
+            var sb = new StringBuilder((int)size);
+            cr = CmGetDeviceInterfaceListW(ref g, null, sb, size, CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
+            if (cr != CR_SUCCESS || sb.Length == 0)
+            {
+                Console.WriteLine("    [扩展屏] 枚举虚拟显示接口失败 (CR=" + cr + ")");
+                return;
+            }
+            string path = sb.ToString();
+            int nul = path.IndexOf('\0');
+            if (nul > 0) path = path.Substring(0, nul);
+
+            IntPtr h = CreateFileW(path, 0xC0000000, 0x3, IntPtr.Zero, 3, 0, IntPtr.Zero); // GENERIC_READ|WRITE, SHARE_R|W, OPEN_EXISTING
+            if (h == new IntPtr(-1))
+                h = CreateFileW(path, 0x80000000, 0x3, IntPtr.Zero, 3, 0, IntPtr.Zero);      // GENERIC_READ fallback
+            if (h == new IntPtr(-1))
+            {
+                Console.WriteLine("    [扩展屏] 打开虚拟显示接口失败 (err=" + Marshal.GetLastWin32Error() + ")");
+                return;
+            }
+            try
+            {
+                byte[] buf = new byte[62];
+                Buffer.BlockCopy(BitConverter.GetBytes((uint)8), 0, buf, 0, 4);   // +0 header=8
+                Buffer.BlockCopy(BitConverter.GetBytes((uint)42), 0, buf, 4, 4);  // +4 SerialNo=42
+                byte[] hwid = Encoding.Unicode.GetBytes("{HW}\\VirtualDisplayDevice\0");
+                Buffer.BlockCopy(hwid, 0, buf, 8, hwid.Length);                   // +8 UTF-16 hardware id
+                uint[] codes = { IOCTL_NOLO_PLUG, IOCTL_HUAWEI_PLUG };
+                bool ok = false;
+                foreach (uint code in codes)
+                {
+                    uint ret = 0;
+                    if (DeviceIoControl(h, code, buf, (uint)buf.Length, IntPtr.Zero, 0, out ret, IntPtr.Zero))
+                    {
+                        Console.WriteLine("    [扩展屏] plug 成功 (IOCTL 0x" + code.ToString("X8") + ", serial=42)");
+                        ok = true;
+                        break;
+                    }
+                    Console.WriteLine("    [扩展屏] plug 尝试 IOCTL 0x" + code.ToString("X8") + " 失败 (err=" + Marshal.GetLastWin32Error() + ")");
+                }
+                if (ok)
+                {
+                    for (int i = 0; i < 20 && !CliVirtualDisplayPresent(); i++)
+                        System.Threading.Thread.Sleep(500);
+                    Console.WriteLine("    [扩展屏] 虚拟屏 HWI0000: " + (CliVirtualDisplayPresent() ? "已枚举 ✓" : "plug 已发，等待系统枚举"));
+                }
+            }
+            finally { CloseHandle(h); }
+        }
+        catch (Exception e) { Console.WriteLine("    [扩展屏] plug 虚拟屏异常（不影响主流程）: " + e.Message); }
+    }
+
     static string DriverDirForMode(int mode)
     {
         if (mode == MODE_6DOF) return DriverDir6Dof;
@@ -412,6 +506,10 @@ internal static class Program
 
         if (!opt.NoSteamVr)
             StartSteamVr(opt.Mode);
+
+        // 启动模式时 plug 出虚拟扩展屏 HWI0000（清理逻辑不变，退出/切换/连接前仍全清）
+        if (!opt.DryRun && !opt.Unregister)
+            CliPlugVirtualDisplay();
 
         Console.WriteLine();
         Console.WriteLine(_errors == 0 ? "完成。" : "完成，但有 " + _errors + " 个警告（见上）。");
